@@ -5,9 +5,9 @@
 **Deliverable:** 03 - Complete Backend with Connected Database & Jira Integration  
 
 ## 👥 Group Members
-1. **Warda Aslam** (242441) - *Database Schemas, SQLAlchemy ORM, ML Forecasting Pipeline*
-2. **Samra Kalwar** (241942) - *FastAPI Endpoints, JWT Authentication, WAQI Client, Workflows*
-3. **Nawal Fateh** (242211) - *Frontend Integration Contracts, API Schemas, UI State Data Flow*
+1. **Warda Aslam** (242441) - *Database Schemas, SQLAlchemy ORM, ML Forecasting Pipeline,Curd Testing,historical AQI data *
+2. **Samra Kalwar** (241942) - *FastAPI Endpoints, JWT Authentication, WAQI Client, Workflows,REST API contacts ,alerts,role based authorization*
+3. **Nawal Fateh** (242211) - *Frontend Integration Contracts, API Schemas, UI State Data Flow,dashboards, maps charts *
 
 ---
 
