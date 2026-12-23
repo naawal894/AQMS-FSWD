@@ -1,5 +1,4 @@
 
-import os
 from datetime import datetime, timedelta, timezone
 
 from app.database import engine, SessionLocal
@@ -7,17 +6,13 @@ from app.models import City, AQIReading, Forecast
 from app.forecast_storage import save_forecast
 
 
-def test_postgresql_forecast_integration():
+def test_postgresql_forecast_integration(isolated_test_city):
 
-    # Run only in our temporary GitHub test database
-    assert os.getenv("GITHUB_ACTIONS") == "true"
-    assert engine.dialect.name == "postgresql"
-    assert engine.url.database == "aqms_ci"
 
     with SessionLocal() as db:
 
         city = db.query(City).filter_by(
-            name="Lahore"
+            name=isolated_test_city
         ).one()
 
         city_id = city.id
@@ -39,7 +34,7 @@ def test_postgresql_forecast_integration():
 
         # Test 24-hour forecasting
         result24, count24 = save_forecast(
-            db, "Lahore", 24
+            db, isolated_test_city, 24
         )
 
         assert count24 == 24
@@ -47,7 +42,7 @@ def test_postgresql_forecast_integration():
 
         # Test 48-hour forecasting
         result48, count48 = save_forecast(
-            db, "Lahore", 48
+            db, isolated_test_city, 48
         )
 
         assert count48 == 48
@@ -62,7 +57,7 @@ def test_postgresql_forecast_integration():
         assert forecasts.count() == 48
 
         # Repeated forecasts should not create duplicates
-        save_forecast(db, "Lahore", 48)
+        save_forecast(db, isolated_test_city, 48)
 
         assert forecasts.count() == 48
 

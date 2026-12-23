@@ -1,5 +1,4 @@
 
-import os
 import uuid
 import pytest
 
@@ -12,9 +11,6 @@ from app.aqi_response_handler import handle_waqi_response
 
 @pytest.fixture
 def test_case():
-    assert os.getenv("GITHUB_ACTIONS") == "true"
-    assert engine.dialect.name == "postgresql"
-    assert engine.url.database == "aqms_ci"
 
     db = SessionLocal()
 

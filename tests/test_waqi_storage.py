@@ -1,5 +1,4 @@
 
-import os
 import pytest
 from datetime import datetime, timezone
 
@@ -10,9 +9,6 @@ from app.waqi_storage import save_waqi_payload
 
 @pytest.fixture
 def db():
-    assert os.getenv("GITHUB_ACTIONS") == "true"
-    assert engine.dialect.name == "postgresql"
-    assert engine.url.database == "aqms_ci"
 
     with SessionLocal() as session:
         yield session
@@ -38,10 +34,10 @@ def sample_payload(
 
 
 # Test 1: Store WAQI observation
-def test_save_waqi(db):
+def test_save_waqi(db, isolated_test_city):
 
     result = save_waqi_payload(
-        db, "Lahore", sample_payload()
+        db, isolated_test_city, sample_payload()
     )
 
     assert result["status"] == "saved"
@@ -66,18 +62,18 @@ def test_save_waqi(db):
 
 
 # Test 2: Prevent duplicate observations
-def test_duplicate_waqi(db):
+def test_duplicate_waqi(db, isolated_test_city):
 
     payload = sample_payload(
         date="2024-06-02T12:00:00+05:00"
     )
 
     first = save_waqi_payload(
-        db, "Lahore", payload
+        db, isolated_test_city, payload
     )
 
     second = save_waqi_payload(
-        db, "Lahore", payload
+        db, isolated_test_city, payload
     )
 
     assert first["status"] == "saved"
@@ -89,8 +85,25 @@ def test_duplicate_waqi(db):
     )
 
 
+def test_station_swap_does_not_hide_a_verified_observation(db, isolated_test_city):
+    from app.cache_fallback import get_cached_aqi
+
+    city = db.query(City).filter_by(name=isolated_test_city).one()
+    payload = sample_payload()
+    legacy = save_waqi_payload(db, city.id, payload)
+    first_station = save_waqi_payload(db, city.id, payload, station_id="100")
+    replacement = save_waqi_payload(db, city.id, sample_payload(aqi=120), station_id="200")
+    assert legacy["status"] == first_station["status"] == replacement["status"] == "saved"
+    assert save_waqi_payload(db, city.id, payload, station_id="200") == {
+        "status": "duplicate", "reading_id": replacement["reading_id"],
+    }
+    city.waqi_station_id = "200"
+    db.commit()
+    assert get_cached_aqi(db, isolated_test_city)["aqi"] == 120
+
+
 # Test 3: Handle missing pollutant values
-def test_missing_pollutants(db):
+def test_missing_pollutants(db, isolated_test_city):
 
     payload = {
         "status": "ok",
@@ -106,7 +119,7 @@ def test_missing_pollutants(db):
     }
 
     result = save_waqi_payload(
-        db, "Lahore", payload
+        db, isolated_test_city, payload
     )
 
     reading = db.get(
@@ -120,7 +133,7 @@ def test_missing_pollutants(db):
 
 
 # Test 4: Reject invalid WAQI responses
-def test_invalid_waqi(db):
+def test_invalid_waqi(db, isolated_test_city):
 
     invalid = [
         {"status": "error"},
@@ -136,12 +149,12 @@ def test_invalid_waqi(db):
 
         with pytest.raises(ValueError):
             save_waqi_payload(
-                db, "Lahore", payload
+                db, isolated_test_city, payload
             )
 
 
 # Test 5: Reject unknown cities
-def test_unknown_city(db):
+def test_unknown_city(db, isolated_test_city):
 
     with pytest.raises(
         ValueError, match="City not found"

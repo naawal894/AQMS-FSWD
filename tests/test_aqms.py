@@ -77,11 +77,13 @@ def add_test_readings(db, city_id):
 def test_database_tables(db):
     tables = inspect(db.bind).get_table_names()
 
-    assert len(tables) == 13
+    assert len(tables) == 15
     assert "users" in tables
     assert "cities" in tables
     assert "aqi_readings" in tables
     assert "forecasts" in tables
+    assert "forecast_runs" in tables
+    assert "audit_events" in tables
 
 
 def test_user_and_favorites(db):
