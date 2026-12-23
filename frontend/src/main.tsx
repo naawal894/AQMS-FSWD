@@ -1,0 +1,827 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent, MouseEvent } from "react";
+import { createRoot } from "react-dom/client";
+import { ApiError, request, timestamp } from "./api";
+import type { Profile, Province, Region, Snapshot } from "./api";
+import { CitizenDashboard } from "./citizen";
+import type { CitizenNavigate } from "./citizen";
+import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
+import type { IncidentRecord } from "./staff";
+import "./style.css";
+import "./citizen.css";
+
+const CoordinatePickerMap = lazy(() =>
+  import("./citizen-map").then(module => ({default: module.CoordinatePickerMap}))
+);
+
+const TOKEN_KEY = "aqms_session_token";
+const RETURN_PATH_KEY = "aqms_return_path";
+
+type AlertRule = { id: number; city_id: number; threshold_aqi: number; is_active: boolean };
+type AlertAttempt = { id: number; rule_id: number; aqi_value: number; status: string; attempted_at: string | null };
+
+const ALERT_STATUS_LABELS: Record<string, string> = {
+  sending: "Sending",
+  sent: "Accepted by mail relay",
+  failed: "Couldn’t send",
+  unknown: "Delivery unknown",
+  unconfigured: "Email unavailable",
+};
+
+const RATING_LABELS: [number, string][] = [
+  [5, "5 — Very satisfied"],
+  [4, "4 — Satisfied"],
+  [3, "3 — Neutral"],
+  [2, "2 — Dissatisfied"],
+  [1, "1 — Very dissatisfied"],
+];
+
+function navClick(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+  event.preventDefault();
+  go();
+}
+
+function AuthView({signedIn}: {signedIn: (token: string) => void}) {
+  const [mode, setMode] = useState<"sign-in" | "create-account">(() =>
+    window.location.pathname === "/create-account" ? "create-account" : "sign-in"
+  );
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [name, setName] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const current = window.location.pathname + window.location.search;
+    if (window.location.pathname !== "/sign-in" && window.location.pathname !== "/create-account" && window.location.pathname !== "/") {
+      sessionStorage.setItem(RETURN_PATH_KEY, current);
+    }
+    const onPop = () => {
+      setMode(window.location.pathname === "/create-account" ? "create-account" : "sign-in");
+      setError("");
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    document.title = `${mode === "create-account" ? "Create account" : "Sign in"} · AQMS`;
+  }, [mode]);
+
+  function switchMode(next: "sign-in" | "create-account", flash = "") {
+    const target = next === "create-account" ? "/create-account" : "/sign-in";
+    if (window.location.pathname !== target) window.history.pushState(null, "", target);
+    setMode(next);
+    setPassword("");
+    setError("");
+    setNotice(flash);
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (mode === "create-account") {
+        await request("/auth/register", undefined, {
+          method: "POST",
+          body: JSON.stringify({name: name.trim(), email: email.trim(), password}),
+        });
+        switchMode("sign-in", "Citizen account created. Sign in with your email and password.");
+        return;
+      }
+      const session = await request<{access_token: string}>("/auth/login", undefined, {
+        method: "POST",
+        body: JSON.stringify({email: email.trim(), password}),
+      });
+      signedIn(session.access_token);
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) {
+        setError("Invalid email or password.");
+      } else {
+        setError(failure instanceof Error ? failure.message : "Service temporarily unavailable. Try again.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="citizen-shell civic-auth-shell">
+    <main className="civic-auth-card">
+      <div className="citizen-brand">AQMS</div>
+      <p className="citizen-note" style={{marginTop: 2}}>Air Quality & Smog Monitoring System · Pakistan</p>
+      <h1>{mode === "create-account" ? "Create citizen account" : "Sign in"}</h1>
+      {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+      {error && <p className="civic-alert-error" role="alert">{error}</p>}
+      <form onSubmit={e => void submit(e)}>
+        {mode === "create-account" && (
+          <label>Full name (required)
+            <input name="name" value={name} onChange={e => setName(e.target.value)}
+              autoComplete="name" required minLength={1} maxLength={100} />
+          </label>
+        )}
+        <label>Email address (required)
+          <input name="email" type="email" value={email} onChange={e => setEmail(e.target.value)}
+            autoComplete="email" required maxLength={200} />
+        </label>
+        <div>
+          <label htmlFor="aqms-auth-password">Password (required)</label>
+          {mode === "create-account" && (
+            <p className="citizen-note" style={{margin: "2px 0 4px"}}>Use 12 to 128 characters. Public registration creates a Citizen account.</p>
+          )}
+          <div className="civic-password-row">
+            <input id="aqms-auth-password" name="password" type={showPassword ? "text" : "password"}
+              value={password} onChange={e => setPassword(e.target.value)}
+              required minLength={mode === "create-account" ? 12 : 1} maxLength={128}
+              autoComplete={mode === "create-account" ? "new-password" : "current-password"} />
+            <button type="button" className="secondary" onClick={() => setShowPassword(v => !v)}>
+              {showPassword ? "Hide" : "Show"}
+            </button>
+          </div>
+        </div>
+        <button disabled={busy}>{busy ? "Working…" : mode === "create-account" ? "Create account" : "Sign in"}</button>
+      </form>
+      <p style={{marginTop: 16}}>
+        {mode === "create-account" ? <>
+          Already have an account?{" "}
+          <a href="/sign-in" onClick={e => navClick(e, () => switchMode("sign-in"))}>Sign in</a>
+        </> : <>
+          New citizen user?{" "}
+          <a href="/create-account" onClick={e => navClick(e, () => switchMode("create-account"))}>Create account</a>
+        </>}
+      </p>
+    </main>
+  </div>;
+}
+
+function ProfilePage({token, profile, regions, provinces, onUpdate}: {
+  token: string;
+  profile: Profile;
+  regions: Region[];
+  provinces: Province[];
+  onUpdate: (profile: Profile) => void;
+}) {
+  const [name, setName] = useState(profile.name);
+  const [code, setCode] = useState("");
+  const [challengeRequested, setChallengeRequested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => { setName(profile.name); }, [profile.name]);
+
+  const scopeDescription = profile.role === "super_admin"
+    ? "National supported coverage"
+    : profile.role === "regional_officer"
+      ? regions.find(r => r.id === profile.region_id)?.name ?? (profile.region_id ? `Region #${profile.region_id}` : "Unassigned")
+      : profile.role === "provincial_admin"
+        ? provinces.find(p => p.id === profile.province_id)?.name ?? (profile.province_id ? `Province #${profile.province_id}` : "Unassigned")
+        : "Public citizen coverage";
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setNote(""); setError("");
+    try {
+      const updated = await request<Profile>("/auth/me", token, {
+        method: "PATCH", body: JSON.stringify({name: name.trim()}),
+      });
+      onUpdate(updated);
+      setName(updated.name);
+      setNote("Profile saved.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t update profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function requestCode() {
+    setBusy(true); setNote(""); setError("");
+    try {
+      const res = await request<{status: string}>("/auth/email/challenge", token, {method: "POST"});
+      if (res.status === "verified") {
+        const refreshed = await request<Profile>("/auth/me", token);
+        onUpdate(refreshed);
+        setNote("Email is already verified.");
+      } else {
+        setChallengeRequested(true);
+        setNote("Verification email requested. Check your inbox and enter the 32-character code within 30 minutes.");
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 429) {
+        setChallengeRequested(true);
+        setError("A code was requested recently. Use the last code or try again later.");
+      } else {
+        setError(err instanceof Error ? err.message : "Couldn’t send verification code.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitCode(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setNote(""); setError("");
+    try {
+      const updated = await request<Profile>("/auth/email/verify", token, {
+        method: "POST", body: JSON.stringify({code: code.trim()}),
+      });
+      onUpdate(updated);
+      setCode("");
+      setNote("Email verified.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The email code is invalid or expired.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="civic-split-grid">
+    <section className="citizen-panel" aria-label="Account profile">
+      <h2>Account details</h2>
+      {error && <p className="civic-alert-error" role="alert" style={{marginTop: 10}}>{error}</p>}
+      {note && <p className="civic-alert-ok" role="status" style={{marginTop: 10}}>{note}</p>}
+      <form onSubmit={e => void saveProfile(e)} style={{marginTop: 12}}>
+        <label>Display name (required)
+          <input name="name" value={name} onChange={e => setName(e.target.value)} maxLength={100} required />
+        </label>
+        <dl style={{display: "grid", gap: 8, margin: "4px 0"}}>
+          <div><dt className="citizen-note">Email (read-only)</dt><dd>{profile.email}</dd></div>
+          <div><dt className="citizen-note">Role (read-only)</dt><dd>{ROLE_LABELS[profile.role] ?? profile.role}</dd></div>
+          <div><dt className="citizen-note">Geographic scope (read-only)</dt><dd>{scopeDescription}</dd></div>
+        </dl>
+        <button disabled={busy}>{busy ? "Saving…" : "Save profile"}</button>
+      </form>
+    </section>
+
+    <section className="citizen-panel" aria-label="Email verification">
+      <h2>Email verification</h2>
+      {profile.email_verified_at ? (
+        <p className="civic-alert-ok" style={{marginTop: 12}}>
+          <strong>Verified</strong> · Confirmed on {timestamp(profile.email_verified_at)}
+        </p>
+      ) : (
+        <>
+          <p className="citizen-note" style={{marginTop: 8}}>
+            Unverified. Verify <strong>{profile.email}</strong> to receive threshold alert emails. Codes expire after 30 minutes (15-minute resend cooldown).
+          </p>
+          <div style={{marginTop: 12}}>
+            <button type="button" disabled={busy} onClick={() => void requestCode()}>
+              Send verification code
+            </button>
+          </div>
+          {(challengeRequested || code.length > 0) && (
+            <form onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
+              <label>32-character verification code (case-sensitive)
+                <input name="code" value={code} onChange={e => setCode(e.target.value)}
+                  minLength={32} maxLength={32} required placeholder="Paste 32-character code from email" />
+              </label>
+              <button disabled={busy || code.trim().length !== 32}>Verify email</button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  </div>;
+}
+
+function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
+  token: string;
+  cities: Snapshot[];
+  profile: Profile;
+  navigate: CitizenNavigate;
+  selectedCity?: number;
+}) {
+  const [rules, setRules] = useState<AlertRule[]>([]);
+  const [attempts, setAttempts] = useState<AlertAttempt[]>([]);
+  const [edit, setEdit] = useState<AlertRule | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<AlertRule | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const verified = Boolean(profile.email_verified_at);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const init = {signal: controller.signal};
+    Promise.all([
+      request<AlertRule[]>("/alerts/rules", token, init),
+      request<AlertAttempt[]>("/alerts/history", token, init),
+    ]).then(([rulesFound, attemptsFound]) => {
+      if (!controller.signal.aborted) { setRules(rulesFound); setAttempts(attemptsFound); }
+    }).catch((failure: Error) => {
+      if (!controller.signal.aborted) setError(failure.message);
+    });
+    return () => controller.abort();
+  }, [token, revision]);
+
+  async function perform(action: () => Promise<unknown>, message: string) {
+    setBusy(true); setStatus(""); setError("");
+    try { await action(); setStatus(message); setRevision(value => value + 1); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Request failed"); }
+    finally { setBusy(false); }
+  }
+
+  const cityName = (id: number) => cities.find(c => c.city.id === id)?.city.name ?? `City #${id}`;
+
+  return <div style={{display: "grid", gap: 20}}>
+    <section className="citizen-panel">
+      <p className="citizen-note" style={{margin: 0}}>
+        Notifications require a verified email address and a recent eligible station reading strictly greater than your saved AQI threshold (0–500).
+      </p>
+      {!verified && (
+        <p className="citizen-notice" style={{marginTop: 10}}>
+          <strong>Email not yet verified ({profile.email}).</strong> Saved rules activate after verification.{" "}
+          <a href="/profile" onClick={e => navClick(e, () => navigate("/profile"))}>Verify email in Profile</a>
+        </p>
+      )}
+      {error && <p className="civic-alert-error" role="alert" style={{marginTop: 10}}>{error}</p>}
+      {status && <p className="civic-alert-ok" role="status" style={{marginTop: 10}}>{status}</p>}
+    </section>
+
+    <div className="civic-split-grid">
+      <section className="citizen-panel" aria-label="Alert rule editor">
+        <h2>{edit ? `Edit alert rule #${edit.id}` : "Create an alert rule"}</h2>
+        <form key={edit?.id ?? `new-${selectedCity ?? ""}`} onSubmit={event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const fields = new FormData(form);
+          void perform(async () => {
+            await request(edit ? `/alerts/rules/${edit.id}` : "/alerts/rules", token, {
+              method: edit ? "PATCH" : "POST",
+              body: JSON.stringify({
+                city_id: Number(fields.get("city")),
+                threshold_aqi: Number(fields.get("threshold")),
+                is_active: fields.has("active"),
+              }),
+            });
+            setEdit(null);
+            form.reset();
+          }, edit ? "Alert rule updated." : "Alert rule created.");
+        }} style={{marginTop: 12}}>
+          <label>Monitored city (required)
+            <select name="city" required defaultValue={edit?.city_id ?? selectedCity ?? ""}>
+              <option value="" disabled>Select a city</option>
+              {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
+            </select>
+          </label>
+          <label>AQI threshold (0–500, required)
+            <input name="threshold" type="number" min={0} max={500} step="any" defaultValue={edit?.threshold_aqi} required />
+          </label>
+          <label style={{display: "flex", alignItems: "center", gap: 8, minHeight: 40}}>
+            <input name="active" type="checkbox" defaultChecked={edit?.is_active ?? true} />
+            Rule enabled
+          </label>
+          {verified && <p className="citizen-note">Alert destination: <strong>{profile.email}</strong> (verified)</p>}
+          <div className="civic-inline-actions">
+            <button disabled={busy}>{edit ? "Save changes" : "Save rule"}</button>
+            {edit && <button type="button" className="secondary" disabled={busy} onClick={() => setEdit(null)}>Cancel</button>}
+          </div>
+        </form>
+      </section>
+
+      <section className="citizen-panel" aria-label="Saved alert rules">
+        <h2>Saved alert rules</h2>
+        {rules.length === 0 && <p className="citizen-note" style={{marginTop: 8}}>No threshold alert rules saved yet.</p>}
+        {rules.length > 0 && <div className="civic-table-wrap" style={{marginTop: 10}}>
+          <table className="civic-table">
+            <caption>Your AQI alert thresholds</caption>
+            <thead>
+              <tr>
+                <th scope="col">City</th>
+                <th scope="col" className="num">Threshold</th>
+                <th scope="col">State</th>
+                <th scope="col">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rules.map(rule => <tr key={rule.id}>
+                <td><strong>{cityName(rule.city_id)}</strong></td>
+                <td className="num">AQI &gt; {rule.threshold_aqi}</td>
+                <td>{rule.is_active ? "On" : "Off"}</td>
+                <td>
+                  <div className="civic-inline-actions">
+                    <button type="button" className="secondary" disabled={busy} onClick={() => { setEdit(rule); setConfirmDelete(null); }}>Edit</button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmDelete(rule)}>Delete</button>
+                  </div>
+                </td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>}
+        {confirmDelete && (
+          <div className="civic-confirm-box" role="region" aria-label="Confirm rule deletion">
+            <p>Delete alert rule for <strong>{cityName(confirmDelete.city_id)}</strong> (AQI &gt; {confirmDelete.threshold_aqi})?</p>
+            <div className="civic-inline-actions" style={{marginTop: 8}}>
+              <button disabled={busy} onClick={() => void perform(async () => {
+                await request(`/alerts/rules/${confirmDelete.id}`, token, {method: "DELETE"});
+                if (edit?.id === confirmDelete.id) setEdit(null);
+                setConfirmDelete(null);
+              }, "Alert rule deleted.")}>Confirm delete</button>
+              <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmDelete(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+
+    <section className="citizen-panel" aria-label="Alert delivery history">
+      <h2>Delivery attempt history</h2>
+      {attempts.length === 0 && <p className="citizen-note" style={{marginTop: 8}}>No alert delivery attempts recorded yet.</p>}
+      {attempts.length > 0 && <div className="civic-table-wrap" style={{marginTop: 10}}>
+        <table className="civic-table">
+          <caption>Recorded threshold evaluation & SMTP relay statuses</caption>
+          <thead>
+            <tr>
+              <th scope="col">Rule</th>
+              <th scope="col" className="num">Triggered AQI</th>
+              <th scope="col">Attempted (PKT)</th>
+              <th scope="col">Relay outcome</th>
+            </tr>
+          </thead>
+          <tbody>
+            {attempts.map(item => <tr key={item.id}>
+              <td>Rule #{item.rule_id}</td>
+              <td className="num"><strong>{item.aqi_value}</strong></td>
+              <td>{item.attempted_at ? timestamp(item.attempted_at) : "Time unavailable"}</td>
+              <td>{ALERT_STATUS_LABELS[item.status] ?? "Status unavailable"}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+    </section>
+  </div>;
+}
+
+function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
+  token: string;
+  cities: Snapshot[];
+  selectedCity?: number;
+  onSignOut: () => void;
+}) {
+  const [cityId, setCityId] = useState<string>(selectedCity ? String(selectedCity) : "");
+  const [description, setDescription] = useState("");
+  const [latInput, setLatInput] = useState("");
+  const [lngInput, setLngInput] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [reports, setReports] = useState<IncidentRecord[]>([]);
+  const [selectedReport, setSelectedReport] = useState<IncidentRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    const qs = statusFilter === "all" ? "" : `?status=${statusFilter}`;
+    request<IncidentRecord[]>(`/incidents${qs}`, token, {signal: controller.signal})
+      .then(rows => {
+        if (!controller.signal.aborted) {
+          setReports(rows);
+          setSelectedReport(prev => (prev ? rows.find(r => r.id === prev.id) ?? null : null));
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) onSignOut();
+        else setError(err instanceof Error ? err.message : "Couldn’t load your reports.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [token, statusFilter, version, onSignOut]);
+
+  const bounds = useMemo<[number, number][]>(
+    () => cities
+      .filter(({city}) => city.latitude !== null && city.longitude !== null)
+      .map(({city}) => [city.latitude!, city.longitude!]),
+    [cities],
+  );
+
+  const chosenCity = cities.find(c => String(c.city.id) === cityId)?.city;
+  const center: [number, number] | undefined =
+    chosenCity?.latitude !== null && chosenCity?.latitude !== undefined && chosenCity.longitude !== null && chosenCity.longitude !== undefined
+      ? [chosenCity.latitude, chosenCity.longitude]
+      : undefined;
+
+  const parsedLat = latInput.trim() === "" ? null : Number(latInput);
+  const parsedLng = lngInput.trim() === "" ? null : Number(lngInput);
+
+  function handleCityChange(nextCityId: string) {
+    setCityId(nextCityId);
+    setLatInput("");
+    setLngInput("");
+  }
+
+  async function submitReport(event: FormEvent) {
+    event.preventDefault();
+    if (parsedLat === null || parsedLng === null || !Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+      setError("Provide finite decimal latitude (-90 to 90) and longitude (-180 to 180).");
+      return;
+    }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const created = await request<IncidentRecord>("/incidents", token, {
+        method: "POST",
+        body: JSON.stringify({
+          city_id: Number(cityId),
+          description: description.trim(),
+          latitude: parsedLat,
+          longitude: parsedLng,
+        }),
+      });
+      setDescription("");
+      setLatInput("");
+      setLngInput("");
+      setSelectedReport(created);
+      setNotice(`Incident report #${created.id} submitted with status Pending.`);
+      setVersion(v => v + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onSignOut();
+      else setError(err instanceof Error ? err.message : "Couldn’t submit incident report.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const cityName = (id: number) => cities.find(c => c.city.id === id)?.city.name ?? `City #${id}`;
+
+  return <div style={{display: "grid", gap: 20}}>
+    {error && <p className="civic-alert-error" role="alert">{error}</p>}
+    {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+
+    <div className="civic-split-grid">
+      <section className="citizen-panel" aria-label="Report a pollution incident">
+        <h2>Report a pollution or smog incident</h2>
+        <form onSubmit={e => void submitReport(e)} style={{marginTop: 12}}>
+          <label>City (required)
+            <select value={cityId} onChange={e => handleCityChange(e.target.value)} required>
+              <option value="" disabled>Select a city</option>
+              {cities.map(({city}) => <option key={city.id} value={String(city.id)}>{city.name}</option>)}
+            </select>
+          </label>
+          <Suspense fallback={<p role="status">Loading map picker…</p>}>
+            <CoordinatePickerMap
+              latitude={parsedLat}
+              longitude={parsedLng}
+              center={center}
+              bounds={bounds}
+              onPick={(lat, lng) => {
+                setLatInput(String(lat));
+                setLngInput(String(lng));
+              }}
+            />
+          </Suspense>
+          <div style={{display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12}}>
+            <label>Latitude (−90 to 90, required)
+              <input type="number" step="any" min={-90} max={90} value={latInput}
+                onChange={e => setLatInput(e.target.value)} required />
+            </label>
+            <label>Longitude (−180 to 180, required)
+              <input type="number" step="any" min={-180} max={180} value={lngInput}
+                onChange={e => setLngInput(e.target.value)} required />
+            </label>
+          </div>
+          <label>Incident description (required, max 4000 characters)
+            <textarea value={description} onChange={e => setDescription(e.target.value)}
+              required maxLength={4000} placeholder="Describe observed smoke, crop/waste burning, industrial emission, or visibility hazard." />
+          </label>
+          <button disabled={busy}>{busy ? "Submitting…" : "Submit incident"}</button>
+        </form>
+      </section>
+
+      <section className="citizen-panel" aria-label="Your submitted reports" aria-busy={loading}>
+        <div className="citizen-section-heading">
+          <h2>Your incident reports</h2>
+          <label className="citizen-range">Status
+            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="all">All</option>
+              <option value="pending">Pending</option>
+              <option value="investigating">Investigating</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          </label>
+        </div>
+        {loading && <p role="status">Loading your reports…</p>}
+        {!loading && reports.length === 0 && <p className="citizen-note">No incident reports found for this filter.</p>}
+        {reports.length > 0 && <div className="civic-table-wrap">
+          <table className="civic-table">
+            <caption>Reports submitted by your account</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">City</th>
+                <th scope="col">Submitted (PKT)</th>
+                <th scope="col">Status</th>
+                <th scope="col">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map(r => <tr key={r.id} style={selectedReport?.id === r.id ? {background: "#eceef1"} : undefined}>
+                <td>#{r.id}</td>
+                <td>{cityName(r.city_id)}</td>
+                <td>{timestamp(r.created_at)}</td>
+                <td><StatusBadge status={r.status} /></td>
+                <td><button type="button" className="secondary" onClick={() => setSelectedReport(r)}>View</button></td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>}
+
+        {selectedReport && (
+          <div style={{marginTop: 16, paddingTop: 14, borderTop: "1px solid #d4d9df"}}>
+            <h3>Report #{selectedReport.id} · {cityName(selectedReport.city_id)}</h3>
+            <p style={{marginTop: 6}}><StatusBadge status={selectedReport.status} /></p>
+            <dl style={{display: "grid", gap: 6, margin: "8px 0"}}>
+              <div><dt className="citizen-note">Submitted</dt><dd>{timestamp(selectedReport.created_at)}</dd></div>
+              {selectedReport.updated_at && <div><dt className="citizen-note">Last updated</dt><dd>{timestamp(selectedReport.updated_at)}</dd></div>}
+              {selectedReport.latitude !== null && selectedReport.longitude !== null && (
+                <div><dt className="citizen-note">Location</dt><dd>{selectedReport.latitude.toFixed(5)}, {selectedReport.longitude.toFixed(5)}</dd></div>
+              )}
+            </dl>
+            <p style={{whiteSpace: "pre-wrap", padding: 10, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+              {selectedReport.description}
+            </p>
+          </div>
+        )}
+      </section>
+    </div>
+  </div>;
+}
+
+function CitizenFeedbackPage({token, regions, onSignOut}: {
+  token: string;
+  regions: Region[];
+  onSignOut: () => void;
+}) {
+  const [regionId, setRegionId] = useState("");
+  const [rating, setRating] = useState<number>(4);
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await request("/feedback", token, {
+        method: "POST",
+        body: JSON.stringify({region_id: Number(regionId), rating, comment: comment.trim()}),
+      });
+      setRegionId("");
+      setRating(4);
+      setComment("");
+      setNotice("Feedback submitted.");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onSignOut();
+      else setError(err instanceof Error ? err.message : "Couldn’t submit feedback.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="citizen-panel" style={{maxWidth: 640}} aria-label="Regional response feedback">
+    <h2>Rate a regional environmental response</h2>
+    <p className="citizen-note" style={{marginTop: 4}}>
+      Ratings are aggregated by region for national oversight while keeping your identity and comment private.
+    </p>
+    {error && <p className="civic-alert-error" role="alert" style={{marginTop: 10}}>{error}</p>}
+    {notice && <p className="civic-alert-ok" role="status" style={{marginTop: 10}}>{notice}</p>}
+    <form onSubmit={e => void submit(e)} style={{marginTop: 14}}>
+      <label>Region (required)
+        <select value={regionId} onChange={e => setRegionId(e.target.value)} required>
+          <option value="" disabled>Select a region</option>
+          {regions.map(r => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+        </select>
+      </label>
+      <div>
+        <span style={{fontWeight: 650, fontSize: ".92rem"}}>Response rating (required)</span>
+        <div className="civic-radio-list" role="radiogroup" aria-label="Rating from 1 to 5">
+          {RATING_LABELS.map(([val, label]) => (
+            <label key={val}>
+              <input type="radio" name="rating" checked={rating === val} onChange={() => setRating(val)} />
+              {label}
+            </label>
+          ))}
+        </div>
+      </div>
+      <label>Comment (optional, max 4000 characters)
+        <textarea value={comment} onChange={e => setComment(e.target.value)} maxLength={4000} />
+      </label>
+      <button disabled={busy || !regionId}>{busy ? "Submitting…" : "Send feedback"}</button>
+    </form>
+  </section>;
+}
+
+function AuthenticatedPortal({token, onSignOut}: {token: string; onSignOut: () => void}) {
+  const [profile, setProfile] = useState<Profile>();
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError(false);
+    request<Profile>("/auth/me", token, {signal: controller.signal})
+      .then(value => {
+        if (controller.signal.aborted) return;
+        const savedReturn = sessionStorage.getItem(RETURN_PATH_KEY);
+        sessionStorage.removeItem(RETURN_PATH_KEY);
+        if (savedReturn) {
+          const savedPathname = new URL(savedReturn, window.location.origin).pathname;
+          if (isRouteAllowedForRole(value.role, savedPathname)) {
+            window.history.replaceState(null, "", savedReturn);
+          } else {
+            window.history.replaceState(null, "", defaultLandingForRole(value.role));
+          }
+        } else if (
+          window.location.pathname === "/" ||
+          window.location.pathname === "/sign-in" ||
+          window.location.pathname === "/create-account"
+        ) {
+          window.history.replaceState(null, "", defaultLandingForRole(value.role));
+        }
+        setProfile(value);
+      })
+      .catch(failure => {
+        if (controller.signal.aborted) return;
+        if (failure instanceof ApiError && failure.status === 401) onSignOut();
+        else setError(true);
+      });
+    return () => controller.abort();
+  }, [token, attempt, onSignOut]);
+
+  if (error) return <div className="citizen-shell civic-auth-shell">
+    <main className="civic-auth-card">
+      <p className="civic-alert-error" role="alert">Couldn’t verify your account session.</p>
+      <div className="civic-inline-actions" style={{marginTop: 14}}>
+        <button onClick={() => setAttempt(value => value + 1)}>Try again</button>
+        <button className="secondary" onClick={onSignOut}>Sign out</button>
+      </div>
+    </main>
+  </div>;
+
+  if (!profile) return <div className="citizen-shell civic-auth-shell">
+    <main className="civic-auth-card"><p role="status">Verifying your account…</p></main>
+  </div>;
+
+  if (profile.role !== "citizen") {
+    return <StaffPortal
+      token={token}
+      profile={profile}
+      onSignOut={onSignOut}
+      renderProfile={(regions, provinces) => (
+        <ProfilePage token={token} profile={profile} regions={regions} provinces={provinces} onUpdate={setProfile} />
+      )}
+    />;
+  }
+
+  return <CitizenDashboard
+    token={token}
+    profile={profile}
+    onSignOut={onSignOut}
+    renderPage={(page, cities, regions, provinces, navigate, selectedCity) => {
+      if (page === "alerts") {
+        return <CitizenAlertsPage key={selectedCity} token={token} cities={cities}
+          profile={profile} navigate={navigate} selectedCity={selectedCity} />;
+      }
+      if (page === "profile") {
+        return <ProfilePage token={token} profile={profile} regions={regions} provinces={provinces} onUpdate={setProfile} />;
+      }
+      if (page === "reports") {
+        return <CitizenReportsPage key={selectedCity} token={token} cities={cities}
+          selectedCity={selectedCity} onSignOut={onSignOut} />;
+      }
+      return <CitizenFeedbackPage token={token} regions={regions} onSignOut={onSignOut} />;
+    }}
+  />;
+}
+
+function App() {
+  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? "");
+
+  const handleSignIn = useCallback((nextToken: string) => {
+    sessionStorage.setItem(TOKEN_KEY, nextToken);
+    setToken(nextToken);
+  }, []);
+
+  const signOut = useCallback(() => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    setToken("");
+    if (window.location.pathname !== "/sign-in" && window.location.pathname !== "/create-account") {
+      window.history.pushState(null, "", "/sign-in");
+    }
+  }, []);
+
+  return token
+    ? <AuthenticatedPortal key={token} token={token} onSignOut={signOut} />
+    : <AuthView signedIn={handleSignIn} />;
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

@@ -1,0 +1,1216 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, MouseEvent, ReactNode } from "react";
+import { ApiError, request, timestamp } from "./api";
+import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
+import { aqiBand, aqiBands, freshnessLabel, useResource } from "./citizen-data";
+
+const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
+const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));
+const CityComparison = lazy(() => import("./citizen-trends").then(module => ({default: module.CityComparison})));
+const CitizenMap = lazy(() => import("./citizen-map"));
+
+export type IncidentRecord = {
+  id: number;
+  city_id: number;
+  description: string;
+  latitude: number | null;
+  longitude: number | null;
+  status: "pending" | "investigating" | "resolved";
+  created_at: string;
+  updated_at: string | null;
+};
+
+export type RequisitionRecord = {
+  id: number;
+  region_id: number;
+  resource_type: string;
+  quantity: number;
+  justification: string;
+  status: "pending" | "approved" | "denied";
+  admin_remark: string | null;
+  reviewed_at: string | null;
+  reviewed_by: number | null;
+  created_at: string;
+};
+
+type FeedbackSummary = { region_id: number; count: number; average_rating: number };
+type IncidentSummary = { region_id: number; status: string; count: number };
+type AdvisoryConfig = { min_aqi: number; freshness_hours: number; generator: string };
+type AdvisoryDraft = {
+  id: number;
+  generator: string;
+  city_id: number;
+  observed_at: string;
+  aqi: number;
+  checklist: string[];
+  review_required: boolean;
+};
+
+export const ROLE_LABELS: Record<string, string> = {
+  citizen: "Citizen",
+  regional_officer: "Regional Officer",
+  provincial_admin: "Provincial Admin",
+  provincial_officer: "Provincial Admin",
+  super_admin: "Super Admin",
+};
+
+const NAV_BY_ROLE: Record<string, [string, string][]> = {
+  regional_officer: [
+    ["/region/incidents", "Incident inbox"],
+    ["/region", "Region overview"],
+    ["/map", "Map"],
+    ["/compare", "Compare"],
+    ["/region/advisories", "Advisories"],
+    ["/region/requisitions", "Requisitions"],
+    ["/profile", "Profile"],
+  ],
+  provincial_admin: [
+    ["/province", "Province overview"],
+    ["/map", "Map"],
+    ["/compare", "Compare"],
+    ["/province/incidents", "Incident summary"],
+    ["/province/requisitions", "Requisitions"],
+    ["/profile", "Profile"],
+  ],
+  super_admin: [
+    ["/admin/requisitions", "Review requisitions"],
+    ["/admin", "National overview"],
+    ["/map", "Map"],
+    ["/compare", "Compare"],
+    ["/admin/incidents", "Incident summary"],
+    ["/admin/accounts", "Accounts"],
+    ["/admin/feedback", "Feedback summary"],
+    ["/profile", "Profile"],
+  ],
+};
+
+export function defaultLandingForRole(role: string): string {
+  if (role === "regional_officer") return "/region/incidents?status=pending";
+  if (role === "provincial_admin") return "/province";
+  if (role === "super_admin") return "/admin/requisitions?status=pending";
+  return "/monitor";
+}
+
+export function isRouteAllowedForRole(role: string, pathname: string): boolean {
+  if (pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
+  if (role === "citizen") {
+    return ["/monitor", "/favorites", "/alerts", "/reports", "/feedback"].includes(pathname);
+  }
+  if (role === "regional_officer") {
+    return ["/region", "/region/incidents", "/region/advisories", "/region/requisitions"].includes(pathname);
+  }
+  if (role === "provincial_admin") {
+    return ["/province", "/province/incidents", "/province/requisitions"].includes(pathname);
+  }
+  if (role === "super_admin") {
+    return ["/admin", "/admin/requisitions", "/admin/incidents", "/admin/accounts", "/admin/feedback"].includes(pathname);
+  }
+  return false;
+}
+
+function navClick(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
+  event.preventDefault();
+  go();
+}
+
+function readQueryStatus(allowed: readonly string[], fallback: string): string {
+  const param = new URLSearchParams(window.location.search).get("status");
+  return param && allowed.includes(param) ? param : fallback;
+}
+
+function syncQueryParam(key: string, value: string | null) {
+  const params = new URLSearchParams(window.location.search);
+  if (value === null) params.delete(key);
+  else params.set(key, value);
+  const qs = params.toString();
+  const next = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+  if (next !== window.location.pathname + window.location.search) {
+    window.history.replaceState(null, "", next);
+  }
+}
+
+export function StatusBadge({status}: {status: string}) {
+  return <span className="civic-status">
+    <span className={`civic-dot civic-dot-${status}`} aria-hidden="true" />
+    {status}
+  </span>;
+}
+
+const INCIDENT_FILTERS = ["pending", "investigating", "resolved", "all"] as const;
+
+function RegionalIncidentInbox({api, cities, revision}: {
+  api: RequestApi; cities: Snapshot[]; revision: number;
+}) {
+  const [statusFilter, setStatusFilter] = useState<string>(() => readQueryStatus(INCIDENT_FILTERS, "pending"));
+  const [items, setItems] = useState<IncidentRecord[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [confirmResolveId, setConfirmResolveId] = useState<number | null>(null);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const fetchPage = useCallback(async (signal?: AbortSignal, beforeId?: number) => {
+    const params = new URLSearchParams({limit: "25"});
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (beforeId) params.set("before_id", String(beforeId));
+    return api<IncidentRecord[]>(`/incidents?${params.toString()}`, {signal});
+  }, [api, statusFilter]);
+
+  useEffect(() => {
+    syncQueryParam("status", statusFilter);
+  }, [statusFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    fetchPage(controller.signal).then(rows => {
+      if (controller.signal.aborted) return;
+      setItems(rows);
+      setHasMore(rows.length === 25);
+      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : rows[0]?.id ?? null));
+    }).catch((err: Error) => {
+      if (!controller.signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [fetchPage, reloadToken, revision]);
+
+  async function loadMore() {
+    if (!items.length || busy) return;
+    setBusy(true);
+    try {
+      const next = await fetchPage(undefined, items[items.length - 1].id);
+      setItems(prev => [...prev, ...next]);
+      setHasMore(next.length === 25);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t load more incidents.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function transition(incidentId: number, target: "investigating" | "resolved") {
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const updated = await api<IncidentRecord>(`/incidents/${incidentId}/status`, {
+        method: "PATCH", body: JSON.stringify({status: target}),
+      });
+      setConfirmResolveId(null);
+      setNotice(`Report #${updated.id} marked ${updated.status}.`);
+      setReloadToken(v => v + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError("That report’s status changed concurrently. Reloaded the latest status.");
+        setConfirmResolveId(null);
+        setReloadToken(v => v + 1);
+      } else {
+        setError(err instanceof Error ? err.message : "Couldn’t update status.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const selected = items.find(item => item.id === selectedId) ?? null;
+  const cityName = (cityId: number) => cities.find(c => c.city.id === cityId)?.city.name ?? `City #${cityId}`;
+
+  return <div className="civic-split-grid">
+    <section className="citizen-panel" aria-label="Assigned incident reports" aria-busy={loading}>
+      <div className="citizen-section-heading">
+        <h2>Assigned region incidents</h2>
+        <label className="citizen-range">Status
+          <select value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setConfirmResolveId(null); }}>
+            <option value="pending">Pending</option>
+            <option value="investigating">Investigating</option>
+            <option value="resolved">Resolved</option>
+            <option value="all">All statuses</option>
+          </select>
+        </label>
+      </div>
+      {error && <p className="civic-alert-error" role="alert">{error}</p>}
+      {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+      {loading && <p role="status">Loading incident inbox…</p>}
+      {!loading && items.length === 0 && <p className="citizen-note">No incident reports match the selected status in your assigned region.</p>}
+      {items.length > 0 && <div className="civic-table-wrap">
+        <table className="civic-table">
+          <caption>Assigned region citizen reports</caption>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">City</th>
+              <th scope="col">Submitted (PKT)</th>
+              <th scope="col">Status</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map(item => <tr key={item.id} style={item.id === selected?.id ? {background: "#eceef1"} : undefined}>
+              <td>#{item.id}</td>
+              <td>{cityName(item.city_id)}</td>
+              <td>{timestamp(item.created_at)}</td>
+              <td><StatusBadge status={item.status} /></td>
+              <td><button type="button" className="secondary" onClick={() => { setSelectedId(item.id); setConfirmResolveId(null); }}>Review</button></td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+      {hasMore && <div style={{marginTop: 12}}>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void loadMore()}>Load more</button>
+      </div>}
+    </section>
+
+    <section className="citizen-panel" aria-label="Incident detail">
+      <h2>{selected ? `Report #${selected.id}` : "Select a report"}</h2>
+      {!selected && <p className="citizen-note">Select an incident report from the inbox to inspect details and update its investigation state.</p>}
+      {selected && <>
+        <p style={{marginTop: 8}}><StatusBadge status={selected.status} /> · <strong>{cityName(selected.city_id)}</strong></p>
+        <dl style={{display: "grid", gap: 8, margin: "12px 0"}}>
+          <div><dt className="citizen-note">Submitted</dt><dd>{timestamp(selected.created_at)}</dd></div>
+          {selected.updated_at && <div><dt className="citizen-note">Last updated</dt><dd>{timestamp(selected.updated_at)}</dd></div>}
+          {selected.latitude !== null && selected.longitude !== null && (
+            <div><dt className="citizen-note">Reported coordinates</dt><dd>{selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}</dd></div>
+          )}
+        </dl>
+        <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+          {selected.description}
+        </p>
+        <div style={{marginTop: 16}}>
+          {selected.status === "pending" && (
+            <button disabled={busy} onClick={() => void transition(selected.id, "investigating")}>
+              Start investigation
+            </button>
+          )}
+          {selected.status === "investigating" && confirmResolveId !== selected.id && (
+            <button disabled={busy} onClick={() => setConfirmResolveId(selected.id)}>
+              Resolve incident
+            </button>
+          )}
+          {selected.status === "investigating" && confirmResolveId === selected.id && (
+            <div className="civic-confirm-box" role="region" aria-label="Confirm incident resolution">
+              <p><strong>Confirm final resolution for Report #{selected.id}?</strong> Resolved incidents cannot be reopened.</p>
+              <div className="civic-inline-actions" style={{marginTop: 8}}>
+                <button disabled={busy} onClick={() => void transition(selected.id, "resolved")}>Confirm resolve</button>
+                <button type="button" className="secondary" disabled={busy} onClick={() => setConfirmResolveId(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+          {selected.status === "resolved" && <p className="citizen-note">This incident has reached its final Resolved state.</p>}
+        </div>
+      </>}
+    </section>
+  </div>;
+}
+
+function RegionalAdvisories({api, cities, revision}: {
+  api: RequestApi; cities: Snapshot[]; revision: number;
+}) {
+  const [cityId, setCityId] = useState<number>(cities[0]?.city.id ?? 0);
+  const [draft, setDraft] = useState<AdvisoryDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const config = useResource<AdvisoryConfig>(api, "/advisories/config", revision);
+
+  useEffect(() => {
+    if (cities.length > 0 && !cities.some(c => c.city.id === cityId)) {
+      setCityId(cities[0].city.id);
+    }
+  }, [cities, cityId]);
+
+  const current = cities.find(c => c.city.id === cityId);
+
+  async function generate(event: FormEvent) {
+    event.preventDefault();
+    if (!cityId || busy) return;
+    setBusy(true); setError(""); setDraft(null);
+    try {
+      const created = await api<AdvisoryDraft>("/advisories/generate", {
+        method: "POST", body: JSON.stringify({city_id: cityId}),
+      });
+      setDraft(created);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t generate advisory draft.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="civic-split-grid">
+    <section className="citizen-panel">
+      <h2>Generate mitigation advisory draft</h2>
+      <p className="citizen-note" style={{marginTop: 6}}>
+        Generates a structured mitigation checklist when a city in your assigned region has a verified WAQI observation
+        {config.data
+          ? ` within the last ${config.data.freshness_hours} hours at or above AQI ${config.data.min_aqi}.`
+          : " meeting the service’s configured AQI eligibility threshold."}
+      </p>
+      {cities.length === 0 ? (
+        <p className="citizen-note" style={{marginTop: 12}}>No monitored cities are assigned to your region.</p>
+      ) : (
+        <form onSubmit={e => void generate(e)} style={{marginTop: 14}}>
+          <label>Monitored city
+            <select value={cityId} onChange={e => { setCityId(Number(e.target.value)); setError(""); }} required>
+              {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
+            </select>
+          </label>
+          {current && <p className="citizen-note">
+            Latest status: {current.observation
+              ? `AQI ${current.observation.aqi} (${freshnessLabel(current)}, observed ${timestamp(current.observation.recorded_at)} via ${current.observation.source})`
+              : "No verified station reading available"}
+          </p>}
+          <button disabled={busy || !cityId}>{busy ? "Generating…" : "Generate draft"}</button>
+        </form>
+      )}
+      {error && <p className="civic-alert-error" role="alert" style={{marginTop: 12}}>{error}</p>}
+    </section>
+
+    <section className="citizen-panel" aria-label="Advisory checklist output">
+      <h2>Draft checklist</h2>
+      {!draft && <p className="citizen-note" style={{marginTop: 8}}>No advisory generated in this session yet.</p>}
+      {draft && <>
+        <p className="citizen-notice" style={{marginTop: 10}}>
+          <strong>Draft for human review</strong> · Generator: Rules-based checklist (<code>{draft.generator}</code>) · Source AQI {draft.aqi} observed {timestamp(draft.observed_at)}
+        </p>
+        <ol style={{marginTop: 14, paddingLeft: 20, display: "grid", gap: 8}}>
+          {draft.checklist.map((step, idx) => <li key={idx}>{step}</li>)}
+        </ol>
+        <p className="citizen-note" style={{marginTop: 12}}>
+          No automated dispatch or enforcement occurs from this draft. Review local ground evidence before acting.
+        </p>
+      </>}
+    </section>
+  </div>;
+}
+
+const REQUISITION_FILTERS = ["pending", "approved", "denied", "all"] as const;
+
+function RequisitionsSection({api, role, regions, revision}: {
+  api: RequestApi; role: string; regions: Region[]; revision: number;
+}) {
+  const defaultStatus = role === "super_admin" ? "pending" : "all";
+  const [statusFilter, setStatusFilter] = useState<string>(() => readQueryStatus(REQUISITION_FILTERS, defaultStatus));
+  const [items, setItems] = useState<RequisitionRecord[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [decision, setDecision] = useState<"approved" | "denied">("approved");
+  const [reason, setReason] = useState("");
+  const [confirmedFinal, setConfirmedFinal] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
+
+  const fetchPage = useCallback(async (signal?: AbortSignal, beforeId?: number) => {
+    const params = new URLSearchParams({limit: "25"});
+    if (statusFilter !== "all") params.set("status", statusFilter);
+    if (beforeId) params.set("before_id", String(beforeId));
+    return api<RequisitionRecord[]>(`/requisitions?${params.toString()}`, {signal});
+  }, [api, statusFilter]);
+
+  useEffect(() => {
+    syncQueryParam("status", statusFilter);
+  }, [statusFilter]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError("");
+    fetchPage(controller.signal).then(rows => {
+      if (controller.signal.aborted) return;
+      setItems(rows);
+      setHasMore(rows.length === 25);
+      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : rows[0]?.id ?? null));
+    }).catch((err: Error) => {
+      if (!controller.signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [fetchPage, reloadToken, revision]);
+
+  async function loadMore() {
+    if (!items.length || busy) return;
+    setBusy(true);
+    try {
+      const next = await fetchPage(undefined, items[items.length - 1].id);
+      setItems(prev => [...prev, ...next]);
+      setHasMore(next.length === 25);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t load more requisitions.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitNew(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const created = await api<RequisitionRecord>("/requisitions", {
+        method: "POST",
+        body: JSON.stringify({
+          resource_type: String(data.get("resource_type") ?? "").trim(),
+          quantity: Number(data.get("quantity")),
+          justification: String(data.get("justification") ?? "").trim(),
+        }),
+      });
+      form.reset();
+      setNotice(`Requisition #${created.id} submitted with Pending status.`);
+      setSelectedId(created.id);
+      setReloadToken(v => v + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t submit requisition.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitDecision(event: FormEvent, reqId: number) {
+    event.preventDefault();
+    if (!confirmedFinal || busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const updated = await api<RequisitionRecord>(`/requisitions/${reqId}/decision`, {
+        method: "PATCH",
+        body: JSON.stringify({status: decision, reason: reason.trim()}),
+      });
+      setReason("");
+      setConfirmedFinal(false);
+      setNotice(`Requisition #${updated.id} ${updated.status}.`);
+      setReloadToken(v => v + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setError("This requisition was already decided. Reloaded the saved outcome.");
+        setConfirmedFinal(false);
+        setReloadToken(v => v + 1);
+      } else {
+        setError(err instanceof Error ? err.message : "Couldn’t record decision.");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const regionName = (id: number) => regions.find(r => r.id === id)?.name ?? `Region #${id}`;
+  const selected = items.find(i => i.id === selectedId) ?? null;
+
+  return <div style={{display: "grid", gap: 20}}>
+    {error && <p className="civic-alert-error" role="alert">{error}</p>}
+    {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+
+    {role === "regional_officer" && (
+      <section className="citizen-panel" aria-label="Submit resource requisition">
+        <h2>Submit a resource requisition</h2>
+        <p className="citizen-note" style={{marginTop: 4}}>
+          Assigned region: <strong>{regions[0]?.name ?? "Loading assigned region…"}</strong> (read-only scope)
+        </p>
+        <form onSubmit={e => void submitNew(e)} style={{marginTop: 12, maxWidth: 620}}>
+          <label>Resource type (required)
+            <input name="resource_type" required maxLength={150} placeholder="e.g., Mobile air quality inspection unit" />
+          </label>
+          <label>Quantity (required, positive integer)
+            <input name="quantity" type="number" min={1} max={2147483647} step={1} required />
+          </label>
+          <label>Operational justification (required)
+            <textarea name="justification" required maxLength={4000} placeholder="Describe local incident load, observed AQI conditions, and deployment purpose." />
+          </label>
+          <button disabled={busy}>{busy ? "Submitting…" : "Submit requisition"}</button>
+        </form>
+      </section>
+    )}
+
+    <div className="civic-split-grid">
+      <section className="citizen-panel" aria-label="Requisition queue" aria-busy={loading}>
+        <div className="citizen-section-heading">
+          <h2>{role === "super_admin" ? "Requisition review queue" : "Resource requisitions"}</h2>
+          <label className="citizen-range">Status
+            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+              <option value="pending">Pending</option>
+              <option value="approved">Approved</option>
+              <option value="denied">Denied</option>
+              <option value="all">All statuses</option>
+            </select>
+          </label>
+        </div>
+        {loading && <p role="status">Loading requisitions…</p>}
+        {!loading && items.length === 0 && <p className="citizen-note">No requisitions match this filter.</p>}
+        {items.length > 0 && <div className="civic-table-wrap">
+          <table className="civic-table">
+            <caption>Scoped resource requisitions</caption>
+            <thead>
+              <tr>
+                <th scope="col">ID</th>
+                <th scope="col">Region</th>
+                <th scope="col">Resource</th>
+                <th scope="col" className="num">Qty</th>
+                <th scope="col">Status</th>
+                <th scope="col">Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map(req => <tr key={req.id} style={req.id === selected?.id ? {background: "#eceef1"} : undefined}>
+                <td>#{req.id}</td>
+                <td>{regionName(req.region_id)}</td>
+                <td>{req.resource_type}</td>
+                <td className="num">{req.quantity}</td>
+                <td><StatusBadge status={req.status} /></td>
+                <td>
+                  <button type="button" className="secondary" onClick={() => {
+                    setSelectedId(req.id);
+                    setConfirmedFinal(false);
+                  }}>View</button>
+                </td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>}
+        {hasMore && <div style={{marginTop: 12}}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void loadMore()}>Load more</button>
+        </div>}
+      </section>
+
+      <section className="citizen-panel" aria-label="Requisition detail">
+        <h2>{selected ? `Requisition #${selected.id}` : "Select a requisition"}</h2>
+        {!selected && <p className="citizen-note" style={{marginTop: 8}}>Select a requisition row to inspect justification and decision details.</p>}
+        {selected && <>
+          <p style={{marginTop: 8}}><StatusBadge status={selected.status} /> · <strong>{regionName(selected.region_id)}</strong></p>
+          <dl style={{display: "grid", gap: 8, margin: "12px 0"}}>
+            <div><dt className="citizen-note">Resource & quantity</dt><dd>{selected.resource_type} × {selected.quantity}</dd></div>
+            <div><dt className="citizen-note">Submitted</dt><dd>{timestamp(selected.created_at)}</dd></div>
+            {selected.reviewed_at && <div><dt className="citizen-note">Decided</dt><dd>{timestamp(selected.reviewed_at)}{selected.reviewed_by ? ` (Reviewer #${selected.reviewed_by})` : ""}</dd></div>}
+          </dl>
+          <p className="citizen-note">Justification</p>
+          <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+            {selected.justification}
+          </p>
+          {selected.admin_remark && <>
+            <p className="citizen-note" style={{marginTop: 10}}>Decision remarks</p>
+            <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#eef6f1", border: "1px solid #d4d9df", borderRadius: 4}}>
+              {selected.admin_remark}
+            </p>
+          </>}
+          {role === "super_admin" && selected.status === "pending" && (
+            <form onSubmit={e => void submitDecision(e, selected.id)} style={{marginTop: 16, borderTop: "1px solid #d4d9df", paddingTop: 14}}>
+              <h3>Record one-time decision</h3>
+              <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
+                <label>
+                  <input type="radio" name="decision" checked={decision === "approved"} onChange={() => setDecision("approved")} />
+                  Approve requisition
+                </label>
+                <label>
+                  <input type="radio" name="decision" checked={decision === "denied"} onChange={() => setDecision("denied")} />
+                  Deny requisition
+                </label>
+              </div>
+              <label>Decision reason (required)
+                <textarea value={reason} onChange={e => setReason(e.target.value)} required maxLength={4000} />
+              </label>
+              <label style={{display: "flex", alignItems: "center", gap: 8, minHeight: 40}}>
+                <input type="checkbox" checked={confirmedFinal} onChange={e => setConfirmedFinal(e.target.checked)} required />
+                I confirm this {decision === "approved" ? "approval" : "denial"} is final and auditable.
+              </label>
+              <button disabled={busy || !confirmedFinal || !reason.trim()}>
+                {busy ? "Recording…" : decision === "approved" ? "Approve requisition" : "Deny requisition"}
+              </button>
+            </form>
+          )}
+        </>}
+      </section>
+    </div>
+  </div>;
+}
+
+function IncidentSummaryTable({api, regions, scopeLabel, revision}: {
+  api: RequestApi; regions: Region[]; scopeLabel: string; revision: number;
+}) {
+  const summary = useResource<IncidentSummary[]>(api, "/incidents/summary", revision);
+  const [regionFilter, setRegionFilter] = useState<string>("all");
+  const statuses = ["pending", "investigating", "resolved"] as const;
+
+  const visibleRegions = useMemo(() => {
+    if (regionFilter === "all") return regions;
+    return regions.filter(r => String(r.id) === regionFilter);
+  }, [regions, regionFilter]);
+
+  const countFor = (regionId: number, status: string) =>
+    summary.data?.find(row => row.region_id === regionId && row.status === status)?.count ?? 0;
+
+  return <section className="citizen-panel" aria-label="Incident summary by region" aria-busy={summary.loading}>
+    <div className="citizen-section-heading">
+      <div>
+        <h2>Incident summary by region</h2>
+        <p className="citizen-note">Period: All recorded incidents · {scopeLabel} (aggregate counts only; private citizen fields omitted)</p>
+      </div>
+      {regions.length > 1 && (
+        <label className="citizen-range">Region
+          <select value={regionFilter} onChange={e => setRegionFilter(e.target.value)}>
+            <option value="all">All scoped regions</option>
+            {regions.map(r => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+          </select>
+        </label>
+      )}
+    </div>
+    {summary.loading && <p role="status">Loading incident summary…</p>}
+    {summary.error && <p className="civic-alert-error" role="alert">Couldn’t load incident aggregates.</p>}
+    {summary.data && (
+      <div className="civic-table-wrap">
+        <table className="civic-table">
+          <caption>{scopeLabel} — All recorded incidents by region and status</caption>
+          <thead>
+            <tr>
+              <th scope="col">Region</th>
+              {statuses.map(st => <th key={st} scope="col" className="num" style={{textTransform: "capitalize"}}>{st}</th>)}
+              <th scope="col" className="num">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {visibleRegions.map(region => {
+              const p = countFor(region.id, "pending");
+              const i = countFor(region.id, "investigating");
+              const r = countFor(region.id, "resolved");
+              return <tr key={region.id}>
+                <td><strong>{region.name}</strong></td>
+                <td className="num">{p}</td>
+                <td className="num">{i}</td>
+                <td className="num">{r}</td>
+                <td className="num"><strong>{p + i + r}</strong></td>
+              </tr>;
+            })}
+            {visibleRegions.length === 0 && (
+              <tr><td colSpan={5} className="citizen-note">No regions available in this scope.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>;
+}
+
+function SuperAdminAccounts({api, regions, provinces, revision}: {
+  api: RequestApi; regions: Region[]; provinces: Province[]; revision: number;
+}) {
+  const [offset, setOffset] = useState(0);
+  const [users, setUsers] = useState<Profile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedUser, setSelectedUser] = useState<Profile | null>(null);
+  const [targetRole, setTargetRole] = useState<"citizen" | "regional_officer" | "provincial_admin">("citizen");
+  const [targetRegion, setTargetRegion] = useState<string>("");
+  const [targetProvince, setTargetProvince] = useState<string>("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError("");
+    api<Profile[]>(`/admin/users?limit=50&offset=${offset}`, {signal: controller.signal}).then(rows => {
+      if (controller.signal.aborted) return;
+      setUsers(rows);
+    }).catch((err: Error) => {
+      if (!controller.signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [api, offset, revision]);
+
+  function selectAccount(user: Profile) {
+    setSelectedUser(user);
+    const nextRole = user.role === "regional_officer" || user.role === "provincial_admin" ? user.role : "citizen";
+    setTargetRole(nextRole);
+    setTargetRegion(user.region_id ? String(user.region_id) : "");
+    setTargetProvince(user.province_id ? String(user.province_id) : "");
+    setConfirmed(false);
+    setError("");
+    setNotice("");
+  }
+
+  async function saveRole(event: FormEvent) {
+    event.preventDefault();
+    if (!selectedUser || busy || !confirmed) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const updated = await api<Profile>(`/admin/users/${selectedUser.id}/role`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          role: targetRole,
+          region_id: targetRole === "regional_officer" ? Number(targetRegion) : null,
+          province_id: targetRole === "provincial_admin" ? Number(targetProvince) : null,
+        }),
+      });
+      setUsers(prev => prev.map(u => u.id === updated.id ? updated : u));
+      setSelectedUser(updated);
+      setConfirmed(false);
+      setNotice(`Updated ${updated.email} to ${ROLE_LABELS[updated.role] ?? updated.role}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn’t update account role.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const scopeText = (u: Profile) => {
+    if (u.role === "super_admin") return "National (Operator protected)";
+    if (u.role === "regional_officer") return regions.find(r => r.id === u.region_id)?.name ?? `Region #${u.region_id}`;
+    if (u.role === "provincial_admin") return provinces.find(p => p.id === u.province_id)?.name ?? `Province #${u.province_id}`;
+    return "Public citizen scope";
+  };
+
+  const derivedProvinceName = targetRole === "regional_officer" && targetRegion
+    ? provinces.find(p => p.id === regions.find(r => r.id === Number(targetRegion))?.province_id)?.name
+    : undefined;
+
+  return <div className="civic-split-grid">
+    <section className="citizen-panel" aria-label="Accounts directory" aria-busy={loading}>
+      <div className="citizen-section-heading">
+        <h2>Registered accounts</h2>
+        <div className="civic-inline-actions">
+          <button type="button" className="secondary" disabled={offset === 0 || loading} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
+          <button type="button" className="secondary" disabled={users.length < 50 || loading} onClick={() => setOffset(offset + 50)}>Next</button>
+        </div>
+      </div>
+      {error && <p className="civic-alert-error" role="alert">{error}</p>}
+      {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+      {loading && <p role="status">Loading accounts…</p>}
+      {users.length > 0 && <div className="civic-table-wrap">
+        <table className="civic-table">
+          <caption>Accounts (showing offset {offset + 1}–{offset + users.length})</caption>
+          <thead>
+            <tr>
+              <th scope="col">Name & email</th>
+              <th scope="col">Role</th>
+              <th scope="col">Scope</th>
+              <th scope="col">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map(u => <tr key={u.id} style={selectedUser?.id === u.id ? {background: "#eceef1"} : undefined}>
+              <td><strong>{u.name}</strong><br /><span className="citizen-note">{u.email}</span></td>
+              <td>{ROLE_LABELS[u.role] ?? u.role}</td>
+              <td>{scopeText(u)}</td>
+              <td>
+                {u.role === "super_admin"
+                  ? <span className="citizen-note">Read-only</span>
+                  : <button type="button" className="secondary" onClick={() => selectAccount(u)}>Assign role</button>}
+              </td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>}
+    </section>
+
+    <section className="citizen-panel" aria-label="Role and scope editor">
+      <h2>{selectedUser ? `Edit role · ${selectedUser.name}` : "Role and scope assignment"}</h2>
+      {!selectedUser && <p className="citizen-note" style={{marginTop: 8}}>Select a non-Super-Admin account from the table to modify its role and geographic scope.</p>}
+      {selectedUser && <form onSubmit={e => void saveRole(e)} style={{marginTop: 12}}>
+        <p className="citizen-note">Account: <strong>{selectedUser.email}</strong> · Current role: <strong>{ROLE_LABELS[selectedUser.role] ?? selectedUser.role}</strong></p>
+        <label>Target role
+          <select value={targetRole} onChange={e => {
+            setTargetRole(e.target.value as "citizen" | "regional_officer" | "provincial_admin");
+            setConfirmed(false);
+          }}>
+            <option value="citizen">Citizen (clears administrative scope)</option>
+            <option value="regional_officer">Regional Officer (requires assigned region)</option>
+            <option value="provincial_admin">Provincial Admin (requires assigned province)</option>
+          </select>
+        </label>
+        {targetRole === "regional_officer" && <>
+          <label>Assigned region (required)
+            <select value={targetRegion} onChange={e => { setTargetRegion(e.target.value); setConfirmed(false); }} required>
+              <option value="" disabled>Select a region</option>
+              {regions.map(r => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+            </select>
+          </label>
+          {derivedProvinceName && <p className="citizen-note">Derived province: <strong>{derivedProvinceName}</strong></p>}
+        </>}
+        {targetRole === "provincial_admin" && (
+          <label>Assigned province (required)
+            <select value={targetProvince} onChange={e => { setTargetProvince(e.target.value); setConfirmed(false); }} required>
+              <option value="" disabled>Select a province</option>
+              {provinces.map(p => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label style={{display: "flex", alignItems: "center", gap: 8, minHeight: 40}}>
+          <input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} required />
+          Confirm updating {selectedUser.email} to {ROLE_LABELS[targetRole]}.
+        </label>
+        <div className="civic-inline-actions">
+          <button disabled={busy || !confirmed}>{busy ? "Saving…" : "Save role assignment"}</button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => setSelectedUser(null)}>Cancel</button>
+        </div>
+      </form>}
+    </section>
+  </div>;
+}
+
+function SuperAdminFeedback({api, regions, revision}: {
+  api: RequestApi; regions: Region[]; revision: number;
+}) {
+  const feedback = useResource<FeedbackSummary[]>(api, "/feedback/summary", revision);
+  return <section className="citizen-panel" aria-label="Regional feedback aggregates" aria-busy={feedback.loading}>
+    <h2>Regional response feedback summary</h2>
+    <p className="citizen-note" style={{marginTop: 4}}>
+      All-time privacy-preserving regional averages (1 to 5 scale). Individual citizen comments and identities are not exposed here.
+    </p>
+    {feedback.loading && <p role="status">Loading feedback aggregates…</p>}
+    {feedback.error && <p className="civic-alert-error" role="alert">Couldn’t load feedback aggregates.</p>}
+    {feedback.data && feedback.data.length === 0 && (
+      <p className="citizen-note" style={{marginTop: 12}}>No citizen ratings have been submitted yet.</p>
+    )}
+    {feedback.data && feedback.data.length > 0 && (
+      <div className="civic-table-wrap" style={{marginTop: 12}}>
+        <table className="civic-table">
+          <caption>All-time citizen ratings by region</caption>
+          <thead>
+            <tr>
+              <th scope="col">Region</th>
+              <th scope="col" className="num">Average rating (out of 5)</th>
+              <th scope="col" className="num">Ratings count</th>
+            </tr>
+          </thead>
+          <tbody>
+            {feedback.data.map(row => <tr key={row.region_id}>
+              <td><strong>{regions.find(r => r.id === row.region_id)?.name ?? `Region #${row.region_id}`}</strong></td>
+              <td className="num"><strong>{row.average_rating.toFixed(2)}</strong> / 5</td>
+              <td className="num">{row.count}</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+    )}
+  </section>;
+}
+
+function OverviewMonitoring({api, cities, regions, provinces, profile, revision, navigate}: {
+  api: RequestApi;
+  cities: Snapshot[];
+  regions: Region[];
+  provinces: Province[];
+  profile: Profile;
+  revision: number;
+  navigate: (path: string) => void;
+}) {
+  const [regionFilter, setRegionFilter] = useState<string>("all");
+  const filteredCities = useMemo(() => {
+    if (regionFilter === "all") return cities;
+    return cities.filter(c => String(c.city.region_id) === regionFilter);
+  }, [cities, regionFilter]);
+
+  const [selectedCityId, setSelectedCityId] = useState<number | undefined>(() => {
+    const queryCity = Number(new URLSearchParams(window.location.search).get("city"));
+    if (Number.isSafeInteger(queryCity) && queryCity > 0) return queryCity;
+    return cities[0]?.city.id;
+  });
+
+  useEffect(() => {
+    if (filteredCities.length > 0 && !filteredCities.some(c => c.city.id === selectedCityId)) {
+      setSelectedCityId(filteredCities[0].city.id);
+    }
+  }, [filteredCities, selectedCityId]);
+
+  useEffect(() => {
+    syncQueryParam("city", selectedCityId ? String(selectedCityId) : null);
+  }, [selectedCityId]);
+
+  const recentCount = cities.filter(c => c.observation && c.freshness === "recent").length;
+  const cachedCount = cities.filter(c => c.observation && c.freshness === "cached").length;
+  const unavailableCount = cities.filter(c => !c.observation).length;
+  const selectedCity = filteredCities.find(c => c.city.id === selectedCityId)?.city;
+
+  const scopeTitle = profile.role === "super_admin"
+    ? "National supported coverage (Pakistan)"
+    : profile.role === "provincial_admin"
+      ? `${provinces[0]?.name ?? "Assigned province"} coverage`
+      : `${regions[0]?.name ?? "Assigned region"} coverage`;
+
+  return <div style={{display: "grid", gap: 20}}>
+    <div className="civic-metrics">
+      <section className="citizen-panel">
+        <p className="citizen-note">Monitored cities ({scopeTitle})</p>
+        <p className="civic-metric-value">{cities.length}</p>
+        <p className="citizen-note">{provinces.length} province(s) · {regions.length} region(s)</p>
+      </section>
+      <section className="citizen-panel">
+        <p className="citizen-note">Recent observations</p>
+        <p className="civic-metric-value">{recentCount}</p>
+        <p className="citizen-note">Verified poll within 30 min & reading ≤ 3h</p>
+      </section>
+      <section className="citizen-panel">
+        <p className="citizen-note">Cached observations</p>
+        <p className="civic-metric-value">{cachedCount}</p>
+        <p className="citizen-note">Last reported WAQI reading retained</p>
+      </section>
+      <section className="citizen-panel">
+        <p className="citizen-note">No reading available</p>
+        <p className="civic-metric-value">{unavailableCount}</p>
+        <p className="citizen-note">Station unconfigured or no verified data yet</p>
+      </section>
+    </div>
+
+    <div className="civic-split-grid">
+      <section className="citizen-panel" aria-label="Scoped city observations">
+        <div className="citizen-section-heading">
+          <h2>Monitored city catalogue</h2>
+          {regions.length > 1 && (
+            <label className="citizen-range">Region
+              <select value={regionFilter} onChange={e => setRegionFilter(e.target.value)}>
+                <option value="all">All scoped regions</option>
+                {regions.map(r => <option key={r.id} value={String(r.id)}>{r.name}</option>)}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="civic-table-wrap">
+          <table className="civic-table">
+            <caption>{scopeTitle} — Latest station observations</caption>
+            <thead>
+              <tr>
+                <th scope="col">City</th>
+                <th scope="col">Region</th>
+                <th scope="col" className="num">AQI</th>
+                <th scope="col">Freshness</th>
+                <th scope="col">Observed (PKT)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredCities.map(item => {
+                const band = item.observation ? aqiBand(item.observation.aqi) : undefined;
+                return <tr key={item.city.id} style={item.city.id === selectedCityId ? {background: "#eceef1"} : undefined}>
+                  <td>
+                    <button type="button" className="secondary" style={{minHeight: 34, padding: "4px 10px"}}
+                      onClick={() => setSelectedCityId(item.city.id)}>
+                      {item.city.name}
+                    </button>
+                  </td>
+                  <td>{regions.find(r => r.id === item.city.region_id)?.name ?? `Region #${item.city.region_id}`}</td>
+                  <td className="num">
+                    {item.observation ? <strong style={{color: band?.color}}>{item.observation.aqi} ({band?.label})</strong> : "—"}
+                  </td>
+                  <td>{freshnessLabel(item)}</td>
+                  <td>{item.observation ? timestamp(item.observation.recorded_at) : "No reading"}</td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section className="citizen-panel" aria-label="Scoped map preview">
+        <div className="citizen-section-heading">
+          <h2>Monitored cities map</h2>
+          <div className="civic-inline-actions">
+            <a href="/map" onClick={e => navClick(e, () => navigate("/map"))}>Full map</a>
+            <a href="/compare" onClick={e => navClick(e, () => navigate("/compare"))}>Compare cities</a>
+          </div>
+        </div>
+        <Suspense fallback={<p role="status">Loading map…</p>}>
+          <CitizenMap cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
+        </Suspense>
+      </section>
+    </div>
+
+    {selectedCity && (
+      <div className="civic-split-grid">
+        <Suspense fallback={<p role="status">Loading history…</p>}>
+          <CityHistory city={selectedCity} api={api} revision={revision} />
+        </Suspense>
+        <Suspense fallback={<p role="status">Loading forecast…</p>}>
+          <CityForecast city={selectedCity} api={api} revision={revision} />
+        </Suspense>
+      </div>
+    )}
+  </div>;
+}
+
+export function StaffPortal({token, profile, onSignOut, renderProfile}: {
+  token: string;
+  profile: Profile;
+  onSignOut: () => void;
+  renderProfile: (regions: Region[], provinces: Province[]) => ReactNode;
+}) {
+  const navItems = NAV_BY_ROLE[profile.role] ?? NAV_BY_ROLE.regional_officer;
+  const landing = defaultLandingForRole(profile.role);
+  const landingPathname = landing.split("?")[0];
+  const [pathname, setPathname] = useState(() =>
+    window.location.pathname === "/" ? landingPathname : window.location.pathname
+  );
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit) => {
+    try {
+      return await request<T>(path, token, init);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401 && !init?.signal?.aborted) onSignOut();
+      throw err;
+    }
+  }, [token, onSignOut]);
+
+  const catalogue = useResource<Snapshot[]>(api, "/cities", revision);
+  const regions = useResource<Region[]>(api, "/regions", revision);
+  const provinces = useResource<Province[]>(api, "/provinces", revision);
+
+  useEffect(() => {
+    if (
+      window.location.pathname === "/" ||
+      window.location.pathname === "/sign-in" ||
+      window.location.pathname === "/create-account"
+    ) {
+      window.history.replaceState(null, "", landing);
+      setPathname(landingPathname);
+    }
+    const onPop = () => { setPathname(window.location.pathname); setMenuOpen(false); };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [landing, landingPathname]);
+
+  const allowed = isRouteAllowedForRole(profile.role, pathname);
+  const currentTitle = !allowed
+    ? "Access denied"
+    : navItems.find(([path]) => path === pathname)?.[1] ?? ROLE_LABELS[profile.role] ?? "Portal";
+
+  useEffect(() => { document.title = `${currentTitle} · AQMS`; }, [currentTitle]);
+
+  function navigate(target: string) {
+    const targetPathname = target.split("?")[0];
+    if (target === window.location.pathname + window.location.search) return;
+    window.history.pushState(null, "", target);
+    setPathname(targetPathname);
+    setMenuOpen(false);
+    window.scrollTo(0, 0);
+    headingRef.current?.focus({preventScroll: true});
+  }
+
+  const scopeBadge = useMemo(() => {
+    const roleText = ROLE_LABELS[profile.role] ?? profile.role;
+    if (profile.role === "regional_officer" && regions.data?.[0]) return `${roleText} · ${regions.data[0].name}`;
+    if (profile.role === "provincial_admin" && provinces.data?.[0]) return `${roleText} · ${provinces.data[0].name}`;
+    if (profile.role === "super_admin") return `${roleText} · National`;
+    return roleText;
+  }, [profile.role, regions.data, provinces.data]);
+
+  const navList = <ul>
+    {navItems.map(([path, label]) => {
+      const targetHref = path === landingPathname ? landing : path;
+      return (
+        <li key={path}>
+          <a href={targetHref} aria-current={pathname === path ? "page" : undefined}
+            onClick={e => navClick(e, () => navigate(targetHref))}>
+            {label}
+          </a>
+        </li>
+      );
+    })}
+  </ul>;
+
+  const cities = catalogue.data ?? [];
+  const regionList = regions.data ?? [];
+  const provinceList = provinces.data ?? [];
+
+  return <div className="citizen-shell">
+    <a className="citizen-skip" href="#staff-main">Skip to content</a>
+    <header className="citizen-topbar">
+      <div className="civic-inline-actions">
+        <a href={landing} className="citizen-brand" onClick={e => navClick(e, () => navigate(landing))}>AQMS</a>
+        <span className="civic-role-badge">{scopeBadge}</span>
+      </div>
+      <div className="citizen-session">
+        <span>{profile.name}</span>
+        <button className="secondary" onClick={onSignOut}>Sign out</button>
+        <button className="secondary citizen-menu-button" id="staff-menu-button" aria-expanded={menuOpen}
+          aria-controls="staff-mobile-nav" onClick={() => setMenuOpen(v => !v)}>Menu</button>
+      </div>
+    </header>
+    <nav id="staff-mobile-nav" className="citizen-mobile-nav" aria-label="Portal navigation" hidden={!menuOpen}
+      onKeyDown={e => { if (e.key === "Escape") { setMenuOpen(false); document.getElementById("staff-menu-button")?.focus(); } }}>
+      {navList}
+    </nav>
+    <div className="citizen-layout">
+      <nav className="citizen-sidebar" aria-label="Portal navigation">{navList}</nav>
+      <main className="citizen-main" id="staff-main">
+        <div className="citizen-page-heading">
+          <div>
+            <p className="civic-role-badge">{scopeBadge}</p>
+            <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
+          </div>
+          <button type="button" className="secondary" disabled={catalogue.loading} onClick={() => setRevision(v => v + 1)}>
+            Refresh data
+          </button>
+        </div>
+
+        {!allowed && (
+          <section className="citizen-panel" role="alert">
+            <h2>403 — This role cannot access {pathname}</h2>
+            <p className="citizen-note" style={{marginTop: 8}}>
+              Your account is signed in as <strong>{ROLE_LABELS[profile.role] ?? profile.role}</strong>. Use an authorized route for your scope.
+            </p>
+            <div style={{marginTop: 14}}>
+              <button onClick={() => navigate(landing)}>Return to {navItems[0][1]}</button>
+            </div>
+          </section>
+        )}
+
+        {allowed && catalogue.error && (
+          <p className="civic-alert-error" role="alert">
+            Couldn’t load scoped monitoring data.{" "}
+            <button className="secondary" onClick={() => setRevision(v => v + 1)}>Try again</button>
+          </p>
+        )}
+        {allowed && catalogue.loading && <p role="status">Loading portal data…</p>}
+
+        {allowed && !catalogue.loading && (
+          <>
+            {(pathname === "/region" || pathname === "/province" || pathname === "/admin") && (
+              <OverviewMonitoring api={api} cities={cities} regions={regionList} provinces={provinceList}
+                profile={profile} revision={revision} navigate={navigate} />
+            )}
+            {pathname === "/map" && (
+              <section className="citizen-panel">
+                <h2>Monitored cities ({scopeBadge})</h2>
+                <Suspense fallback={<p role="status">Loading city map…</p>}>
+                  <CitizenMap cities={cities} onSelect={() => undefined} />
+                </Suspense>
+                <details style={{marginTop: 10}}>
+                  <summary>AQI map legend</summary>
+                  <ul className="citizen-series-key">
+                    {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
+                    <li>Dashed outline · Last reported</li>
+                    <li>Hollow marker · No reading</li>
+                  </ul>
+                </details>
+              </section>
+            )}
+            {pathname === "/compare" && (
+              <Suspense fallback={<p role="status">Loading comparison…</p>}>
+                <CityComparison api={api} cityOptions={cities.map(c => c.city)} regions={regionList} />
+              </Suspense>
+            )}
+            {pathname === "/region/incidents" && <RegionalIncidentInbox api={api} cities={cities} revision={revision} />}
+            {pathname === "/region/advisories" && <RegionalAdvisories api={api} cities={cities} revision={revision} />}
+            {(pathname === "/region/requisitions" || pathname === "/province/requisitions" || pathname === "/admin/requisitions") && (
+              <RequisitionsSection api={api} role={profile.role} regions={regionList} revision={revision} />
+            )}
+            {(pathname === "/province/incidents" || pathname === "/admin/incidents") && (
+              <IncidentSummaryTable api={api} regions={regionList} scopeLabel={scopeBadge} revision={revision} />
+            )}
+            {pathname === "/admin/accounts" && (
+              <SuperAdminAccounts api={api} regions={regionList} provinces={provinceList} revision={revision} />
+            )}
+            {pathname === "/admin/feedback" && <SuperAdminFeedback api={api} regions={regionList} revision={revision} />}
+            {pathname === "/profile" && renderProfile(regionList, provinceList)}
+          </>
+        )}
+      </main>
+    </div>
+  </div>;
+}
