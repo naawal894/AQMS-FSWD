@@ -1,0 +1,225 @@
+name: AQMS integration and Docker images
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**', 'feature/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    uses: ./.github/workflows/backend-tests.yml
+
+  web:
+    uses: ./.github/workflows/frontend-ci.yml
+
+  quality:
+    uses: ./.github/workflows/security-and-quality.yml
+
+  compose-smoke:
+    name: 4-Role Full-Stack Docker Compose E2E Smoke
+    runs-on: ubuntu-latest
+    needs: [api, web, quality]
+    env:
+      COMPOSE_PROJECT_NAME: aqms-ci-smoke
+      POSTGRES_DB: aqms_ci
+      POSTGRES_USER: aqms
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the Compose stack with seeded Super Admin & station mapping
+        run: |
+          set -euo pipefail
+          export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export AQMS_JWT_SECRET="$(openssl rand -hex 32)"
+          export AQMS_ADMIN_EMAIL="admin-smoke@example.com"
+          export AQMS_ADMIN_PASSWORD="$(openssl rand -hex 18)"
+          export AQMS_WAQI_STATIONS="Lahore:11765"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          echo "::add-mask::$AQMS_JWT_SECRET"
+          echo "::add-mask::$AQMS_ADMIN_PASSWORD"
+          export DATABASE_URL="postgresql+psycopg://aqms:$POSTGRES_PASSWORD@postgres:5432/aqms_ci"
+          {
+            echo "POSTGRES_PASSWORD=$POSTGRES_PASSWORD"
+            echo "AQMS_JWT_SECRET=$AQMS_JWT_SECRET"
+            echo "AQMS_ADMIN_EMAIL=$AQMS_ADMIN_EMAIL"
+            echo "AQMS_ADMIN_PASSWORD=$AQMS_ADMIN_PASSWORD"
+            echo "AQMS_WAQI_STATIONS=$AQMS_WAQI_STATIONS"
+            echo "DATABASE_URL=$DATABASE_URL"
+          } >> "$GITHUB_ENV"
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: Exercise all 4 role journeys through the Nginx web container
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import secrets
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          def call(path, body=None, token=None, method=None):
+              headers = {"Content-Type": "application/json"} if body is not None else {}
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              data = json.dumps(body).encode() if body is not None else None
+              req = Request(
+                  f"http://127.0.0.1:8080{path}",
+                  data=data,
+                  headers=headers,
+                  method=method or ("POST" if data is not None else "GET"),
+              )
+              with urlopen(req, timeout=10) as response:
+                  raw = response.read()
+                  return json.loads(raw) if raw and path.startswith("/api/") else raw
+
+          # 1. SPA routes and unauthenticated guard
+          assert b'<div id="root">' in call("/sign-in")
+          assert b'<div id="root">' in call("/monitor")
+          try:
+              call("/api/v1/cities")
+          except HTTPError as failure:
+              assert failure.code == 401
+          else:
+              raise AssertionError("Unauthenticated request read city catalogue")
+
+          # 2. Seeded Super Admin sign-in & geography lookup
+          admin_token = call("/api/v1/auth/login", {
+              "email": os.environ["AQMS_ADMIN_EMAIL"],
+              "password": os.environ["AQMS_ADMIN_PASSWORD"],
+          })["access_token"]
+          admin_me = call("/api/v1/auth/me", token=admin_token)
+          assert admin_me["role"] == "super_admin"
+          regions = call("/api/v1/regions", token=admin_token)
+          provinces = call("/api/v1/provinces", token=admin_token)
+          assert regions and provinces
+
+          # 3. Register Citizen, Regional Officer candidate, and Provincial Admin candidate
+          def make_account(tag):
+              pw = secrets.token_urlsafe(20)
+              email = f"aqms-{tag}@example.com"
+              user = call("/api/v1/auth/register", {"name": f"Smoke {tag}", "email": email, "password": pw})
+              tok = call("/api/v1/auth/login", {"email": email, "password": pw})["access_token"]
+              return user, tok
+
+          citizen, citizen_token = make_account("citizen")
+          officer_user, officer_token = make_account("officer")
+          prov_user, prov_token = make_account("province")
+
+          cities = call("/api/v1/cities", token=citizen_token)
+          lahore = next(item["city"] for item in cities if item["city"]["name"] == "Lahore")
+          lahore_region = next(r for r in regions if r["id"] == lahore["region_id"])
+
+          # Assign staff roles as Super Admin
+          call(f"/api/v1/admin/users/{officer_user['id']}/role", {
+              "role": "regional_officer", "region_id": lahore_region["id"], "province_id": None,
+          }, token=admin_token, method="PATCH")
+          call(f"/api/v1/admin/users/{prov_user['id']}/role", {
+              "role": "provincial_admin", "province_id": lahore_region["province_id"], "region_id": None,
+          }, token=admin_token, method="PATCH")
+
+          # 4. Citizen favorites, alert rule, incident report, and feedback
+          call(f"/api/v1/favorites/{lahore['id']}", body={}, token=citizen_token, method="POST")
+          assert len(call("/api/v1/favorites", token=citizen_token)) == 1
+          rule = call("/api/v1/alerts/rules", {
+              "city_id": lahore["id"], "threshold_aqi": 150, "is_active": True,
+          }, token=citizen_token)
+          assert rule["id"] > 0
+          incident = call("/api/v1/incidents", {
+              "city_id": lahore["id"], "description": "Smoke near industrial zone",
+              "latitude": 31.52, "longitude": 74.35,
+          }, token=citizen_token)
+          assert incident["status"] == "pending"
+          call("/api/v1/feedback", {
+              "region_id": lahore_region["id"], "rating": 5, "comment": "Prompt response",
+          }, token=citizen_token)
+
+          # 5. Regional Officer triages incident and requests resources
+          inv = call(f"/api/v1/incidents/{incident['id']}/status", {"status": "investigating"}, token=officer_token, method="PATCH")
+          assert inv["status"] == "investigating"
+          res = call(f"/api/v1/incidents/{incident['id']}/status", {"status": "resolved"}, token=officer_token, method="PATCH")
+          assert res["status"] == "resolved"
+          req_item = call("/api/v1/requisitions", {
+              "resource_type": "Mobile AQI analyzer", "quantity": 2, "justification": "Field verification",
+          }, token=officer_token)
+          assert req_item["status"] == "pending"
+
+          # 6. Provincial Admin views summaries & cannot approve requisition
+          inc_summary = call("/api/v1/incidents/summary", token=prov_token)
+          assert any(row["region_id"] == lahore_region["id"] and row["status"] == "resolved" for row in inc_summary)
+          try:
+              call(f"/api/v1/requisitions/{req_item['id']}/decision", {
+                  "status": "approved", "reason": "Unauthorized attempt",
+              }, token=prov_token, method="PATCH")
+          except HTTPError as denied:
+              assert denied.code == 403
+          else:
+              raise AssertionError("Provincial Admin was allowed to decide a requisition")
+
+          # 7. Super Admin approves requisition and views regional feedback aggregates
+          approved = call(f"/api/v1/requisitions/{req_item['id']}/decision", {
+              "status": "approved", "reason": "Approved for Lahore smog response",
+          }, token=admin_token, method="PATCH")
+          assert approved["status"] == "approved"
+          fb_summary = call("/api/v1/feedback/summary", token=admin_token)
+          assert any(row["region_id"] == lahore_region["id"] and row["count"] == 1 for row in fb_summary)
+          print("ALL 4 ROLE COMPOSE E2E CHECKS PASSED")
+          PY
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail=120
+      - name: Remove the disposable stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  images:
+    name: Build & Publish Multi-Arch GHCR Images
+    runs-on: ubuntu-latest
+    needs: compose-smoke
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - component: api
+            context: .
+          - component: web
+            context: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare image tags
+        id: image
+        shell: bash
+        run: |
+          base="ghcr.io/${GITHUB_REPOSITORY,,}-${COMPONENT}"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            printf 'tags=%s:%s,%s:latest\n' "$base" "$GITHUB_SHA" "$base" >> "$GITHUB_OUTPUT"
+          else
+            printf 'tags=%s:%s\n' "$base" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          COMPONENT: ${{ matrix.component }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: ${{ steps.image.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            VITE_TILE_URL=${{ vars.VITE_TILE_URL }}
+            VITE_TILE_ATTRIBUTION=${{ vars.VITE_TILE_ATTRIBUTION }}

@@ -1,0 +1,84 @@
+name: PostgreSQL Real AQI Data Import
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/postgresql-real-data.yml"
+      - "app/data_import.py"
+      - "app/real_aqi_evaluation.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  import-real-data:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aqms
+          POSTGRES_PASSWORD: aqms_test
+          POSTGRES_DB: aqms_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aqms -d aqms_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://aqms:aqms_test@localhost:5432/aqms_ci
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Create PostgreSQL tables and cities
+        run: |
+          python -m alembic upgrade head
+          python -m app.seed
+      - name: Generate real Lahore AQI dataset
+        run: python -m app.real_aqi_evaluation
+      - name: Import real AQI data into PostgreSQL
+        run: python -m app.data_import --file results/real_lahore_data.csv
+      - name: Verify real data in PostgreSQL
+        run: |
+          python - <<'PY'
+          import csv
+          from app.database import SessionLocal, engine
+          from app.models import City, AQIReading
+
+          assert engine.dialect.name == "postgresql"
+          with open("results/real_lahore_data.csv", encoding="utf-8") as file:
+              expected = sum(1 for _ in csv.DictReader(file))
+          with SessionLocal() as db:
+              city = db.query(City).filter_by(name="Lahore").one()
+              readings = db.query(AQIReading).filter_by(
+                  city_id=city.id, source="PUBLIC_THIRD_PARTY_AQIUS"
+              )
+              count = readings.count()
+              assert count == expected and count >= 1000
+              first = readings.order_by(AQIReading.recorded_at).first()
+              assert first is not None
+              print("POSTGRESQL REAL DATA IMPORT PASSED:", count, "rows")
+          PY
+      - name: Check duplicate protection
+        run: python -m app.data_import --file results/real_lahore_data.csv
+      - name: Save database and ML evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: AQMS-PostgreSQL-Real-Data-Evidence
+          path: |
+            results/real_lahore_metrics.json
+            results/real_lahore_data.csv
+            results/real_lahore_forecast.csv
+            results/real_lahore_forecast.png
+          if-no-files-found: error
