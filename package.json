@@ -1,0 +1,17 @@
+{
+  "name": "aqms-fswd",
+  "private": true,
+  "description": "Root scripts to run the AQMS FastAPI backend, React frontend, worker, and tests together.",
+  "scripts": {
+    "dev": "python scripts/dev.py",
+    "dev:all": "python scripts/dev.py --worker",
+    "dev:api": "python -m uvicorn app.main:app --reload",
+    "dev:web": "npm --prefix frontend run dev",
+    "dev:worker": "python -m app.worker",
+    "build": "npm --prefix frontend run build",
+    "migrate": "python -m alembic upgrade head",
+    "seed": "python -m app.seed",
+    "seed:admin": "python -m app.seed_admin",
+    "test": "python -m pytest -q"
+  }
+}
