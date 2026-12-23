@@ -1,65 +1,650 @@
-# Air Quality and Smog Monitoring System (AQMS) - Backend
+# AQMS - Air Quality Monitoring System
 
-**Course:** CS-301L: Full Stack Web Development Lab  
-**Course Instructor:** Hafiz Obaid Ullah  
-**Deliverable:** 03 - Complete Backend with Connected Database & Jira Integration  
+This repository continues the team's work from [warda-git/AQMS-FSWD](https://github.com/warda-git/AQMS-FSWD). The original repository contains the earlier commit history.
 
-## 👥 Group Members
-1. **Warda Aslam** (242441) - *Database Schemas, SQLAlchemy ORM, ML Forecasting Pipeline,Curd Testing,historical AQI data *
-2. **Samra Kalwar** (241942) - *FastAPI Endpoints, JWT Authentication, WAQI Client, Workflows,REST API contracts ,alerts,role based authorization*
-3. **Nawal Fateh** (242211) - *Frontend Integration Contracts, API Schemas, UI State Data Flow,dashboards, maps charts *
+Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 10 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI ingestion/alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md) and [WAQI and SMTP staging checks](docs/integration-checks.md) for setup and release commands.
 
----
+## Project Overview
 
-## 🚀 Key Features Implemented
-- **FastAPI Framework** with asynchronous REST endpoints and auto-generated Swagger documentation at `/docs`.
-- **Relational Database (SQLAlchemy ORM)** supporting SQLite for out-of-the-box local execution and PostgreSQL for production.
-- **JWT Authentication & Role-Based Access Control (RBAC)** across 4 user tiers:
-  - `super_admin` (National director scope)
-  - `provincial_admin` (Province EPA secretary)
-  - `regional_officer` (District level enforcement officer)
-  - `citizen` (Public reporting & personalized alerts)
-- **15 Explicit Database CRUD Operations** fully implemented matching Deliverable 2 Design Document Table 6.
-- **Live WAQI External API Integration** with smart caching and local historical fallback.
-- **Warda Aslam's ML Forecasting Module**: Time-series feature engineering and `scikit-learn` Ridge regression baseline predicting 24–48-hour AQI with MAE/RMSE evaluation metrics.
+AQMS is a Full Stack Web Development semester project designed to support air quality monitoring, historical AQI analysis, city comparisons, and AQI forecasting in Pakistan.
 
----
+**Course Instructor:** Hafiz Obaid Ullah
 
-## 🛠️ Quick Start Instructions
+**Deliverable 03:** Backend, Connected Database and Jira Integration
 
-### 1. Install Dependencies
-```bash
-pip install -r requirements.txt
+## Team Members
+
+1. **Warda Aslam (242441)**
+   - Database Development
+   - PostgreSQL and SQLAlchemy ORM
+   - Machine Learning and AQI Forecasting
+   - Database Testing and Data Validation
+
+2. **Samra Kalwar (241942)**
+   - FastAPI Backend Development
+   - REST API Endpoints
+   - Authentication and API Integration
+
+3. **Nawal Fateh (242211)**
+   - React Frontend Development
+   - Dashboard and Charts
+   - Frontend API Integration
+
+Backend endpoints and frontend integration are coordinated with the respective team members.
+
+## Technology Stack
+
+- Python
+- PostgreSQL
+- SQLAlchemy ORM
+- Scikit-learn
+- Ridge Regression
+- NumPy
+- Matplotlib
+- Pytest
+- GitHub Actions
+- FastAPI (Backend)
+- React.js (Frontend)
+
+## Project Structure
+
+Important files developed for the Database and Machine Learning modules:
+
+```text
+AQMS-FSWD/
+|
+|-- app/
+|   |-- database.py
+|   |-- models.py
+|   |-- seed.py
+|   |-- crud.py
+|   |-- data_import.py
+|   |-- aqi_queries.py
+|   |-- waqi_storage.py
+|   |-- cache_fallback.py
+|   |-- aqi_response_handler.py
+|   |-- forecasting.py
+|   |-- forecast_storage.py
+|   |-- real_aqi_evaluation.py
+|   |-- geography_scope.py
+|   |-- plotting.py
+|
+|-- tests/
+|   |-- test_aqms.py
+|   |-- test_postgresql_constraints.py
+|   |-- test_postgresql_crud.py
+|   |-- test_aqi_queries.py
+|   |-- test_postgresql_forecast.py
+|   |-- test_geography_scope.py
+|   |-- test_cache_fallback.py
+|   |-- test_waqi_storage.py
+|   |-- test_aqi_response_handler.py
+|
+|-- docs/
+|   |-- database-design-review.md
+|   |-- forecast-response-contract.md
+|
+|-- .github/workflows/
+|   |-- backend-tests.yml
+|   |-- postgresql-real-data.yml
+|   |-- real-aqi-evaluation.yml
+|
+|-- .env.example
+|-- .gitignore
+|-- requirements.txt
+|-- README.md
 ```
 
-### 2. Seed Database (Creates tables, users, and 30-day historical data)
+## Database Schema
+
+The database contains **13 SQLAlchemy ORM tables**:
+
+1. provinces
+2. regions
+3. cities
+4. users
+5. aqi_readings
+6. forecasts
+7. favorite_cities
+8. alert_rules
+9. alert_history
+10. incident_reports
+11. resource_requests
+12. feedback
+13. advisories
+
+The schema includes:
+
+- Primary keys
+- Foreign keys
+- Unique constraints
+- Check constraints
+- Cascade deletion for selected relationships
+- Role-based geographical relationships
+
+### Database Relationships
+
+- Each region belongs to a province.
+- Each city belongs to a region.
+- Users can be associated with provinces or regions.
+- AQI readings belong to cities.
+- Forecast records belong to cities.
+- Favorite cities connect users and cities.
+- Alert rules connect users and cities.
+- Incident reports connect users and cities.
+- Resource requests connect officers and regions.
+- Feedback connects users and regions.
+
+The database design review is available in:
+
+`docs/database-design-review.md`
+
+## Database Setup
+
+### Step 1: Install Dependencies
+
+Run the following command from the project root:
+
 ```bash
-python seed_data.py
+python -m pip install -r requirements.txt
 ```
 
-### 3. Run Automated Comprehensive Verification
-```bash
-python verify_backend.py
+### Step 2: Configure Database
+
+Copy `.env.example` to `.env`.
+
+For PostgreSQL, configure:
+
+```env
+DATABASE_URL=postgresql+psycopg://USER:PASSWORD@localhost:5432/aqms_db
 ```
 
-### 4. Start Development Server
+Create the PostgreSQL database before running the seed command.
+
+SQLite can also be used for simple local development.
+
+**Important:** Do not commit passwords, database credentials, or API tokens to GitHub.
+
+### Step 3: Apply Migrations, Seed Cities, and Seed Super Admin
+
 ```bash
-uvicorn app.main:app --reload --port 8000
+python -m alembic upgrade head
+python -m app.seed
+python -m app.seed_admin --email admin@example.com --password "YourStrongAdminPassword123" --stations "Lahore:11765"
 ```
-- Open Swagger API Documentation: **http://127.0.0.1:8000/docs**
-- Open Alternative Redoc: **http://127.0.0.1:8000/redoc**
 
----
+The geography seed script adds:
 
-## 🔑 Pre-seeded Test Accounts
-| Role | Email | Password | Scope |
-| :--- | :--- | :--- | :--- |
-| **Super Admin** | `superadmin@aqms.pk` | `Admin@123` | National Pakistan Scope |
-| **Provincial Admin** | `punjab.admin@aqms.pk` | `Punjab@123` | Punjab Province Scope |
-| **Regional Officer** | `lahore.officer@aqms.pk` | `Officer@123` | Lahore District Scope |
-| **Citizen** | `citizen@aqms.pk` | `Citizen@123` | General Public Scope |
+- 4 provinces / administrative territories
+- 6 regions
+- 8 cities
 
-Team member testing logins:
-- `warda@aqms.pk` / `Warda@123`
-- `samra@aqms.pk` / `Samra@123`
-- `nawal@aqms.pk` / `Nawal@123`
+The idempotent admin seed (`app/seed_admin.py`) also runs automatically inside Docker Compose's `migrate` service whenever `AQMS_ADMIN_EMAIL` and `AQMS_ADMIN_PASSWORD` are set in `.env`.
+
+## User and Favorite City Management
+
+The CRUD module supports:
+
+- Creating users
+- Finding users by ID or email
+- Email normalization
+- Preventing duplicate users
+- Adding favorite cities
+- Listing favorite cities
+- Preventing duplicate favorites
+- Removing favorite cities
+
+These operations have been tested with PostgreSQL.
+
+## Historical AQI Data
+
+A third-party public Lahore AQI dataset is used for historical evaluation.
+
+**Dataset Source:**
+
+https://github.com/ManoFayyaz/Lahore_Aqi_Repo
+
+The dataset contains historical AQI observations.
+
+Data cleaning includes:
+
+- Parsing timestamps
+- Removing invalid AQI values
+- Deduplicating hourly observations
+- Handling short missing-hour gaps
+- Selecting suitable continuous periods
+
+The source timestamps do not specify a timezone. Asia/Karachi is assumed during processing.
+
+### Generate Historical Evaluation Data
+
+```bash
+python -m app.real_aqi_evaluation
+```
+
+### Import Cleaned Historical Data
+
+```bash
+python -m app.data_import --file results/real_lahore_data.csv
+```
+
+A GitHub Actions test successfully imported **1,916 historical observations** into temporary PostgreSQL.
+
+A repeated import skipped all 1,916 duplicate records.
+
+**Note:** This is third-party historical data, not a verified live WAQI data feed.
+
+## WAQI Observation Storage
+
+The WAQI storage module is implemented in:
+
+`app/waqi_storage.py`
+
+Main function:
+
+```python
+save_waqi_payload(db, city_name, payload)
+```
+
+This function accepts a successful WAQI-format API response and stores the observation in PostgreSQL.
+
+### Supported Features
+
+- Validate successful WAQI responses
+- Validate AQI values
+- Save observations for registered cities
+- Preserve observation timestamps in UTC
+- Store available pollutant AQI values
+- Store the source as WAQI
+- Prevent duplicate observations
+- Reject invalid responses
+- Handle missing pollutant information
+
+The database stores:
+
+- City ID
+- AQI value
+- PM2.5 AQI
+- PM10 AQI
+- NO2 AQI
+- CO AQI
+- Recorded timestamp
+- Data source
+
+WAQI pollutant index values are not automatically treated as raw pollutant concentrations.
+
+### WAQI Storage Testing
+
+The following five tests have passed:
+
+1. Save valid WAQI observation
+2. Prevent duplicate observations
+3. Handle missing pollutant values
+4. Reject invalid WAQI responses
+5. Reject unknown cities
+
+**Result: 5/5 tests passed.**
+
+These tests use representative WAQI-format sample responses.
+
+Live WAQI API ingestion requires separate verification.
+
+## Cached AQI Fallback
+
+The cached-data fallback is implemented in:
+
+`app/cache_fallback.py`
+
+Main function:
+
+```python
+get_cached_aqi(db, city_name)
+```
+
+When live WAQI data is unavailable, the function retrieves the most recent saved WAQI observation for the requested city.
+
+### Cached Response Features
+
+- Retrieve the latest saved WAQI observation
+- Return the original observation timestamp
+- Identify the response as cached
+- Calculate the age of the reading
+- Mark observations as stale when appropriate
+- Ignore unrelated data sources
+- Avoid generating artificial readings
+- Return an unavailable status when no saved data exists
+
+Important response fields:
+
+```text
+city
+status
+aqi
+recorded_at
+source
+pm25
+pm10
+is_cached
+is_stale
+age_hours
+message
+```
+
+### WAQI Response Handler
+
+The response handler is implemented in:
+
+`app/aqi_response_handler.py`
+
+Main function:
+
+```python
+handle_waqi_response(
+    db,
+    city_name,
+    payload=None,
+    request_failed=False
+)
+```
+
+The handler connects WAQI payload storage with the database cached-data fallback.
+
+It supports:
+
+- Saving successful responses
+- Returning cached data after a simulated API failure
+- Handling invalid API responses
+- Preventing duplicate observations
+- Handling unavailable cached data
+- Rejecting unknown cities
+
+### Response Handler Testing
+
+Six PostgreSQL tests have passed:
+
+1. Valid response storage
+2. API failure with cached observation
+3. Invalid response fallback
+4. Duplicate observation prevention
+5. Missing cached data handling
+6. Unknown city handling
+
+**Result: 6/6 tests passed.**
+
+The database-side fallback has been verified through automated tests.
+
+Connection to the live FastAPI WAQI failure path remains a separate backend integration task.
+
+## Machine Learning Forecasting
+
+**Algorithm:** Ridge Regression
+
+**Library:** Scikit-learn
+
+The forecasting model uses historical AQI observations to predict future air quality trends.
+
+### Model Features
+
+- Previous AQI values
+- Lagged AQI readings
+- Hour-of-day sine values
+- Hour-of-day cosine values
+
+### Supported Forecast Durations
+
+- 24-hour prediction
+- 48-hour prediction
+
+The forecasting function requires at least **96 consecutive hourly AQI readings**.
+
+### Forecasting Function
+
+Module:
+
+`app/forecasting.py`
+
+Main function:
+
+```python
+forecast_aqi(db, city_name, hours=48)
+```
+
+The function trains a Ridge Regression model and generates hourly predictions.
+
+The model uses chronological training and testing rather than a random split.
+
+### Forecast Output
+
+The forecast response includes:
+
+- City name
+- Last observation timestamp
+- Model name
+- MAE
+- RMSE
+- Evaluation description
+- Hourly prediction timestamps
+- Predicted AQI values
+
+Each prediction contains:
+
+```json
+{
+  "forecast_for": "ISO datetime",
+  "predicted_aqi": 0.0
+}
+```
+
+The example is a format illustration, not a measured forecast.
+
+The complete response structure is documented in:
+
+`docs/forecast-response-contract.md`
+
+### Forecast Database Storage
+
+Module:
+
+`app/forecast_storage.py`
+
+Main function:
+
+```python
+save_forecast(db, city_name, hours=48)
+```
+
+The function generates predictions and saves them into PostgreSQL.
+
+The implementation supports:
+
+- Saving 24-hour forecasts
+- Saving 48-hour forecasts
+- Recording model version
+- Updating existing predictions
+- Preventing duplicate forecast records
+- Returning prediction results and processed record counts
+
+## Historical Lahore Evaluation Results
+
+Valid source records: **6,666**
+
+Training samples: **1,515**
+
+Testing samples: **379**
+
+### Ridge Regression
+
+- MAE: 11.855
+- RMSE: 17.641
+
+### Persistence Baseline
+
+- MAE: 14.454
+- RMSE: 20.063
+
+These metrics measure one-hour-ahead predictions.
+
+They are not independently verified 24-hour or 48-hour forecasting accuracy measurements.
+
+### Generated Outputs
+
+- real_lahore_metrics.json
+- real_lahore_data.csv
+- real_lahore_forecast.csv
+- real_lahore_forecast.png
+
+Generated files are available as GitHub Actions artifacts.
+
+## Automated Testing
+
+Automated testing uses Pytest, PostgreSQL, and GitHub Actions.
+
+Testing covers:
+
+- ORM table creation
+- Database constraints
+- Foreign keys
+- User and favorites CRUD
+- City AQI history
+- Map data queries
+- Multi-city comparisons
+- Role-based geographical filtering
+- Forecast database storage
+- Invalid forecast durations
+- Unknown cities
+- Insufficient historical observations
+- 24-hour forecast generation
+- 48-hour forecast generation
+- WAQI observation storage and validation
+- Duplicate WAQI observation prevention
+- Historical observation timestamps
+- Cached AQI fallback
+- WAQI failure and invalid response handling
+- Missing cached-data handling
+- Response handler validation
+
+### Latest Verified Results
+
+**43/43 automated tests passed on December 9, 2026.**
+
+Testing summary:
+
+- Previous database and ML tests: 32 passed
+- New WAQI observation storage tests: 5 passed
+- New AQI response handler tests: 6 passed
+
+**Total: 43 passed**
+
+Verified GitHub Actions run:
+
+https://github.com/warda-git/AQMS-FSWD/actions/runs/48361835567
+
+All configured test steps completed successfully.
+
+### Test Execution
+
+GitHub Actions automatically executes the configured PostgreSQL and ML tests on pushes to the main branch.
+
+The test workflow is located at:
+
+`.github/workflows/backend-tests.yml`
+
+GitHub Actions dashboard:
+
+https://github.com/warda-git/AQMS-FSWD/actions
+
+The automated tests verify the Database and Machine Learning components.
+
+They do not establish that the entire full-stack application has passed end-to-end integration testing.
+
+## Team Integration Responsibilities
+
+### Database and Machine Learning — Warda
+
+- SQLAlchemy database models
+- PostgreSQL persistence
+- Historical AQI storage
+- WAQI payload storage
+- Cached observation fallback
+- Ridge Regression forecasting
+- Forecast persistence
+- Database and ML automated tests
+- Forecast response documentation
+
+### Backend — Samra
+
+- FastAPI application setup
+- REST endpoint implementation
+- WAQI API fetching
+- Connecting database functions to API routes
+- Connecting forecasting functions to API routes
+- Handling API errors and responses
+
+### Frontend — Nawal
+
+- React application development
+- Dashboard components
+- AQI visualizations
+- Forecast charts
+- Frontend API integration
+
+The database/ML module provides functions and documented output formats for the other team members.
+
+## Known Limitations
+
+1. The historical AQI dataset comes from a third-party source.
+
+2. The historical source timezone is assumed to be Asia/Karachi.
+
+3. Missing observations may limit continuous forecasting periods.
+
+4. Reported MAE and RMSE measure one-hour-ahead predictions.
+
+5. Multi-step forecasts may accumulate prediction errors.
+
+6. The 48-hour forecast graph is a historical demonstration.
+
+7. WAQI storage tests use representative response payloads, not verified live API calls.
+
+8. Live WAQI integration and FastAPI endpoint testing require backend team integration.
+
+9. Frontend charts require integration with the backend API.
+
+10. GitHub Actions PostgreSQL instances are temporary test databases, not permanent production databases.
+
+11. The available Deliverable 2 document does not contain a separate ERD for an exact field-by-field comparison.
+
+## Collaboration and Jira
+
+Project tasks and progress are tracked in Jira.
+
+The database and ML work includes:
+
+- Database design and schema verification
+- SQLAlchemy models
+- PostgreSQL data storage
+- CRUD operations
+- Historical AQI data processing
+- WAQI observation persistence
+- Cached AQI fallback
+- Ridge Regression forecasting
+- Forecast response documentation
+- Automated PostgreSQL testing
+
+Module-level tests have passed.
+
+Final FastAPI/frontend integration and submission review are coordinated with the other team members.
+
+## Project Repository
+
+https://github.com/warda-git/AQMS-FSWD
+
+## Conclusion
+
+The AQMS Database and Machine Learning modules provide a foundation for storing, validating, querying, and forecasting air quality information.
+
+The current implementation includes 13 relational tables, WAQI-format observation storage, cached-data fallback, Ridge Regression forecasting, and automated PostgreSQL testing.
+
+As of December 9, 2026, all 43 configured automated tests have passed.
+
+Full application integration and deployment require separate verification by the team.
