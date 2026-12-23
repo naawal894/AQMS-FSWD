@@ -1,0 +1,29 @@
+
+# Python cache files
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment variables and passwords
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.db
+*.sqlite3
+
+# Generated results
+results/
+.coverage
+
+# Editor settings
+.vscode/
+.idea/
+frontend/node_modules/
+frontend/dist/
+temp/
