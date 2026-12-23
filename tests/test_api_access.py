@@ -1,0 +1,283 @@
+import secrets
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
+
+from app.database import Base, get_db
+from app.main import app
+from app.models import City, Province, Region, User
+
+
+@pytest.fixture
+def api(monkeypatch):
+    monkeypatch.setenv("AQMS_JWT_SECRET", secrets.token_urlsafe(48))
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        db.add_all([Province(id=1, name="Punjab"), Province(id=2, name="Sindh")])
+        db.add_all([
+            Region(id=1, province_id=1, name="Lahore"),
+            Region(id=2, province_id=1, name="Rawalpindi"),
+            Region(id=3, province_id=2, name="Karachi"),
+        ])
+        db.add_all([
+            City(id=1, region_id=1, name="Lahore"),
+            City(id=2, region_id=2, name="Rawalpindi"),
+            City(id=3, region_id=3, name="Karachi"),
+        ])
+        db.commit()
+
+    def fixture_db():
+        with Session(engine) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = fixture_db
+    try:
+        with TestClient(app) as client:
+            yield client, engine
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()
+
+
+def register_and_login(client, email):
+    password = secrets.token_urlsafe(20)
+    registration = client.post("/api/v1/auth/register", json={
+        "name": "AQMS API test", "email": email, "password": password,
+    })
+    assert registration.status_code == 201, registration.text
+    assert registration.json()["role"] == "citizen"
+    assert "password_hash" not in registration.json()
+    response = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert response.status_code == 200, response.text
+    return registration.json()["id"], {"Authorization": "Bearer " + response.json()["access_token"]}
+
+
+def test_public_registration_rejects_administrative_fields(api):
+    client, _ = api
+    response = client.post("/api/v1/auth/register", json={
+        "name": "AQMS API test", "email": "test@example.com",
+        "password": secrets.token_urlsafe(20), "role": "super_admin",
+    })
+    assert response.status_code == 422
+    assert client.get("/api/v1/cities").status_code == 401
+
+
+def test_email_challenge_verifies_only_the_requesting_account(api, monkeypatch):
+    client, _ = api
+    _, owner = register_and_login(client, "mail-owner@example.com")
+    _, other = register_and_login(client, "other-owner@example.com")
+    monkeypatch.setenv("SMTP_HOST", "relay.example.com")
+    monkeypatch.setenv("SMTP_FROM", "alerts@example.com")
+    messages = []
+
+    def relay(recipient, subject, body):
+        messages.append((recipient, subject, body))
+        return "sent"
+
+    monkeypatch.setattr("app.api_auth.deliver", relay)
+    assert client.post("/api/v1/auth/email/challenge", headers=owner).status_code == 202
+    assert client.post("/api/v1/auth/email/challenge", headers=owner).status_code == 429
+    address, _, body = messages[0]
+    assert address == "mail-owner@example.com" and len(messages) == 1
+    payload = {"code": body.strip().splitlines()[-1]}
+    assert client.post("/api/v1/auth/email/verify", headers=other, json=payload).status_code == 422
+    verified = client.post("/api/v1/auth/email/verify", headers=owner, json=payload)
+    assert verified.status_code == 200
+    assert verified.json()["email_verified_at"] is not None
+    assert client.post("/api/v1/auth/email/verify", headers=owner, json=payload).status_code == 422
+
+
+def test_favorites_and_profile_are_owner_scoped(api):
+    client, _ = api
+    _, first = register_and_login(client, "first@example.com")
+    _, second = register_and_login(client, "second@example.com")
+    assert client.post("/api/v1/favorites/1", headers=first).status_code == 200
+    assert client.delete("/api/v1/favorites/1", headers=second).status_code == 204
+    assert len(client.get("/api/v1/favorites", headers=first).json()) == 1
+    assert client.get("/api/v1/favorites", headers=second).json() == []
+    assert client.patch("/api/v1/auth/me", headers=first, json={
+        "name": "Updated", "region_id": 2,
+    }).status_code == 422
+
+
+def test_role_scope_is_loaded_from_database(api):
+    client, engine = api
+    user_id, headers = register_and_login(client, "officer@example.com")
+    with Session(engine) as db:
+        user = db.get(User, user_id)
+        user.role = "regional_officer"
+        user.region_id = 1
+        db.commit()
+    cities = client.get("/api/v1/cities", headers=headers)
+    assert cities.status_code == 200, cities.text
+    assert [item["city"]["id"] for item in cities.json()] == [1]
+    assert cities.json()[0]["freshness"] == "unavailable"
+    assert client.get("/api/v1/cities/2/history", headers=headers).status_code == 404
+    assert client.post("/api/v1/favorites/1", headers=headers).status_code == 403
+
+
+def set_role(engine, user_id, role, *, province=None, region=None):
+    with Session(engine) as db:
+        user = db.get(User, user_id)
+        user.role, user.province_id, user.region_id = role, province, region
+        db.commit()
+
+
+def test_incident_and_requisition_role_boundaries(api):
+    client, engine = api
+    _, citizen = register_and_login(client, "reporter@example.com")
+    regional_id, regional = register_and_login(client, "regional@example.com")
+    wrong_id, wrong = register_and_login(client, "unrelated@example.com")
+    provincial_id, provincial = register_and_login(client, "provincial@example.com")
+    admin_id, admin = register_and_login(client, "admin@example.com")
+    set_role(engine, regional_id, "regional_officer", region=1)
+    set_role(engine, wrong_id, "regional_officer", region=2)
+    set_role(engine, provincial_id, "provincial_admin", province=1)
+    set_role(engine, admin_id, "super_admin")
+
+    incident = client.post("/api/v1/incidents", headers=citizen, json={
+        "city_id": 1, "description": "Smoke observed near the test site",
+        "latitude": 31.5, "longitude": 74.3,
+    })
+    assert incident.status_code == 201, incident.text
+    path = f"/api/v1/incidents/{incident.json()['id']}/status"
+    detail = path.removesuffix("/status")
+    assert client.get(detail, headers=citizen).status_code == 200
+    assert client.get(detail, headers=regional).status_code == 200
+    assert client.get(detail, headers=wrong).status_code == 404
+    assert client.get(detail, headers=provincial).status_code == 403
+    assert client.patch(path, headers=wrong, json={"status": "investigating"}).status_code == 404
+    assert client.patch(path, headers=provincial, json={"status": "investigating"}).status_code == 403
+    assert client.patch(path, headers=regional, json={"status": "resolved"}).status_code == 409
+    assert client.patch(path, headers=regional, json={"status": "investigating"}).status_code == 200
+    assert client.get("/api/v1/incidents", headers=citizen).json()[0]["status"] == "investigating"
+
+    requisition = client.post("/api/v1/requisitions", headers=regional, json={
+        "resource_type": "Inspection team", "quantity": 1,
+        "justification": "Investigate the reported smoke",
+    })
+    assert requisition.status_code == 201, requisition.text
+    path = f"/api/v1/requisitions/{requisition.json()['id']}/decision"
+    detail = path.removesuffix("/decision")
+    decision = {"status": "approved", "reason": "Inspection authorized for test workflow"}
+    assert client.get("/api/v1/requisitions", headers=wrong).json() == []
+    assert len(client.get("/api/v1/requisitions", headers=provincial).json()) == 1
+    assert client.get(detail, headers=wrong).status_code == 404
+    assert client.get(detail, headers=provincial).status_code == 200
+    assert client.get(detail, headers=citizen).status_code == 403
+    assert client.patch(path, headers=provincial, json=decision).status_code == 403
+    result = client.patch(path, headers=admin, json=decision)
+    assert result.status_code == 200, result.text
+    assert result.json()["reviewed_by"] == admin_id
+    assert client.patch(path, headers=admin, json=decision).status_code == 409
+    assert client.get("/api/v1/requisitions?status=pending", headers=admin).json() == []
+    assert client.get("/api/v1/requisitions?status=approved", headers=admin).json()[0]["id"] == requisition.json()["id"]
+
+
+def test_geographic_scope_and_cursor_apply_together(api):
+    client, engine = api
+    _, citizen = register_and_login(client, "city-reporter@example.com")
+    other_id, other = register_and_login(client, "lhr-staff@example.com")
+    provincial_id, provincial = register_and_login(client, "sindh-staff@example.com")
+    set_role(engine, other_id, "regional_officer", province=1, region=1)
+    set_role(engine, provincial_id, "provincial_admin", province=2)
+    ids = []
+    for city_id in (1, 3, 1, 3):
+        response = client.post("/api/v1/incidents", headers=citizen, json={
+            "city_id": city_id, "description": "Geographic pagination test",
+            "latitude": 31.5, "longitude": 74.3,
+        })
+        assert response.status_code == 201, response.text
+        ids.append(response.json()["id"])
+    first = client.get("/api/v1/incidents?limit=1&status=pending", headers=other).json()
+    assert [item["id"] for item in first] == [ids[2]]
+    second = client.get(f"/api/v1/incidents?before_id={ids[2]}&limit=1", headers=other).json()
+    assert [item["id"] for item in second] == [ids[0]]
+    summary = client.get("/api/v1/incidents/summary", headers=provincial)
+    assert summary.json() == [{"region_id": 3, "status": "pending", "count": 2}]
+    assert client.get("/api/v1/cities/1/history", headers=provincial).status_code == 404
+    assert client.get("/api/v1/provinces", headers=provincial).json() == [{"id": 2, "name": "Sindh"}]
+    assert client.get("/api/v1/provinces", headers=other).json() == [{"id": 1, "name": "Punjab"}]
+    assert len(client.get("/api/v1/provinces", headers=citizen).json()) == 2
+
+
+def test_advisory_alerts_feedback_and_admin_role_contracts(api, monkeypatch):
+    from datetime import datetime, timezone
+    from app.models import AQIReading
+
+    client, engine = api
+    _, citizen = register_and_login(client, "citizen-flow@example.com")
+    officer_id, officer = register_and_login(client, "officer-flow@example.com")
+    other_officer_id, other_officer = register_and_login(client, "other-officer@example.com")
+    admin_id, admin = register_and_login(client, "super-flow@example.com")
+    candidate_id, _ = register_and_login(client, "candidate@example.com")
+
+    set_role(engine, officer_id, "regional_officer", province=1, region=1)
+    set_role(engine, other_officer_id, "regional_officer", province=1, region=2)
+    set_role(engine, admin_id, "super_admin")
+
+    # Dynamic advisory threshold config & generation
+    monkeypatch.setenv("AQMS_ADVISORY_MIN_AQI", "220")
+    assert client.get("/api/v1/advisories/config", headers=citizen).status_code == 403
+    cfg = client.get("/api/v1/advisories/config", headers=officer)
+    assert cfg.status_code == 200 and cfg.json()["min_aqi"] == 220.0
+
+    with Session(engine) as db:
+        city = db.get(City, 1)
+        city.waqi_station_id = "11765"
+        db.add(AQIReading(
+            city_id=1, station_id="11765", aqi=180, source="WAQI",
+            recorded_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+    below = client.post("/api/v1/advisories/generate", headers=officer, json={"city_id": 1})
+    assert below.status_code == 409 and "220" in below.json()["detail"]
+    assert client.post("/api/v1/advisories/generate", headers=other_officer, json={"city_id": 1}).status_code == 404
+
+    with Session(engine) as db:
+        db.add(AQIReading(
+            city_id=1, station_id="11765", aqi=245, source="WAQI",
+            recorded_at=datetime.now(timezone.utc),
+        ))
+        db.commit()
+
+    draft = client.post("/api/v1/advisories/generate", headers=officer, json={"city_id": 1})
+    assert draft.status_code == 201, draft.text
+    assert draft.json()["aqi"] == 245 and draft.json()["review_required"] is True
+
+    # Alert rules owner-scoped CRUD
+    created_rule = client.post("/api/v1/alerts/rules", headers=citizen, json={
+        "city_id": 1, "threshold_aqi": 150, "is_active": True,
+    })
+    assert created_rule.status_code == 201
+    rule_id = created_rule.json()["id"]
+    patched_rule = client.patch(f"/api/v1/alerts/rules/{rule_id}", headers=citizen, json={
+        "city_id": 1, "threshold_aqi": 175, "is_active": False,
+    })
+    assert patched_rule.status_code == 200 and patched_rule.json()["threshold_aqi"] == 175
+    assert client.get("/api/v1/alerts/history", headers=citizen).json() == []
+    assert client.delete(f"/api/v1/alerts/rules/{rule_id}", headers=citizen).status_code == 204
+    assert client.get("/api/v1/alerts/rules", headers=citizen).json() == []
+
+    # Citizen feedback & privacy-preserving Super Admin summary
+    assert client.post("/api/v1/feedback", headers=citizen, json={"region_id": 1, "rating": 6}).status_code == 422
+    assert client.post("/api/v1/feedback", headers=citizen, json={"region_id": 1, "rating": 4, "comment": "Good"}).status_code == 201
+    assert client.get("/api/v1/feedback/summary", headers=citizen).status_code == 403
+    fb_summary = client.get("/api/v1/feedback/summary", headers=admin)
+    assert fb_summary.status_code == 200
+    assert fb_summary.json() == [{"region_id": 1, "count": 1, "average_rating": 4.0}]
+
+    # Super Admin role assignment & protection of existing super_admin
+    assert client.patch(f"/api/v1/admin/users/{admin_id}/role", headers=admin, json={"role": "citizen"}).status_code == 403
+    assigned = client.patch(f"/api/v1/admin/users/{candidate_id}/role", headers=admin, json={
+        "role": "regional_officer", "region_id": 2, "province_id": None,
+    })
+    assert assigned.status_code == 200
+    assert assigned.json()["role"] == "regional_officer" and assigned.json()["province_id"] == 1
