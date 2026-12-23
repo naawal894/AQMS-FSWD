@@ -70,6 +70,7 @@ jobs:
     needs: preflight
     if: needs.preflight.outputs.revision != ''
     runs-on: ubuntu-latest
+    environment: production
     permissions:
       contents: read
       packages: read
