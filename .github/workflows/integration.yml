@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: aqms-integration-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   api:
     uses: ./.github/workflows/backend-tests.yml
