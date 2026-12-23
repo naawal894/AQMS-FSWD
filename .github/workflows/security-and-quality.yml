@@ -41,7 +41,7 @@ jobs:
       - name: Audit Python dependencies (pip-audit)
         run: |
           set -euo pipefail
-          python -m pip_audit -r requirements.txt --desc on | tee pip-audit.txt
+          python -m pip_audit -r requirements.txt --desc off | tee pip-audit.txt
           {
             echo "### Python Dependency Vulnerability Audit"
             echo '```text'
@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Run Trivy vulnerability and misconfiguration scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
