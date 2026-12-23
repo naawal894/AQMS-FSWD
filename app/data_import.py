@@ -87,7 +87,8 @@ def import_aqi_data(csv_path):
                     exists = db.query(AQIReading).filter_by(
                         city_id=city.id,
                         recorded_at=recorded_at,
-                        source=source
+                        source=source,
+                        station_id=None,
                     ).first()
 
                     if exists:

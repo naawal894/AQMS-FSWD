@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import math
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.models import City, AQIReading
 
@@ -24,7 +25,7 @@ def safe_number(value, required=False):
         return None
 
 
-def save_waqi_payload(db: Session, city_name, payload):
+def save_waqi_payload(db: Session, city_name: str | int, payload, *, station_id: str | None = None):
 
     # Accept only a successful WAQI response
     if not isinstance(payload, dict):
@@ -69,19 +70,22 @@ def save_waqi_payload(db: Session, city_name, payload):
     )
 
     # Find city in database
-    city = db.query(City).filter(
-        City.name.ilike(city_name.strip())
-    ).first()
+    city = (
+        db.get(City, city_name)
+        if isinstance(city_name, int)
+        else db.query(City).filter(City.name.ilike(city_name.strip())).first()
+    )
 
     if city is None:
         raise ValueError("City not found")
 
-    # Prevent duplicate observations
-    existing = db.query(AQIReading).filter_by(
+    identity = db.query(AQIReading).filter_by(
         city_id=city.id,
         recorded_at=recorded_at,
-        source="WAQI"
-    ).first()
+        source="WAQI",
+        station_id=station_id,
+    )
+    existing = identity.first()
 
     if existing:
         return {
@@ -106,6 +110,12 @@ def save_waqi_payload(db: Session, city_name, payload):
     reading = AQIReading(
         city_id=city.id,
         recorded_at=recorded_at,
+        fetched_at=datetime.now(timezone.utc) if station_id else None,
+        station_id=station_id,
+        dominant_pollutant=(
+            data["dominentpol"] if isinstance(data.get("dominentpol"), str)
+            and len(data["dominentpol"]) <= 32 else None
+        ),
         aqi=aqi,
         pm25=pollutant("pm25"),
         pm10=pollutant("pm10"),
@@ -118,6 +128,12 @@ def save_waqi_payload(db: Session, city_name, payload):
         db.add(reading)
         db.commit()
         db.refresh(reading)
+    except IntegrityError:
+        db.rollback()
+        existing = identity.first()
+        if existing is None:
+            raise
+        return {"status": "duplicate", "reading_id": existing.id}
     except Exception:
         db.rollback()
         raise

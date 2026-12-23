@@ -27,13 +27,14 @@ def get_cached_aqi(
 
     # Use only saved WAQI observations.
     # Do not label third-party or test data as WAQI.
-    reading = db.query(AQIReading).filter(
+    query = db.query(AQIReading).filter(
         AQIReading.city_id == city.id,
         AQIReading.source == "WAQI",
-        AQIReading.recorded_at <= now
-    ).order_by(
-        AQIReading.recorded_at.desc()
-    ).first()
+        AQIReading.recorded_at <= now,
+    )
+    if city.waqi_station_id is not None:
+        query = query.filter(AQIReading.station_id == city.waqi_station_id)
+    reading = query.order_by(AQIReading.recorded_at.desc(), AQIReading.id.desc()).first()
 
     if reading is None:
         return {
