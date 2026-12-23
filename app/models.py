@@ -55,6 +55,9 @@ class User(Base):
     email_verified_at = Column(DateTime(timezone=True), nullable=True)
     email_challenge_hash = Column(String(64), nullable=True)
     email_challenge_at = Column(DateTime(timezone=True), nullable=True)
+    password_reset_hash = Column(String(64), nullable=True)
+    password_reset_at = Column(DateTime(timezone=True), nullable=True)
+    auth_version = Column(Integer, nullable=False, server_default="0")
     __table_args__ = (
         CheckConstraint(
             "(role IN ('citizen', 'super_admin') AND province_id IS NULL AND region_id IS NULL) "

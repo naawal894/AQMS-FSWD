@@ -42,10 +42,91 @@ function navClick(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
   go();
 }
 
+type AuthMode = "sign-in" | "create-account" | "forgot-password";
+
+function currentAuthMode(): AuthMode {
+  const path = window.location.pathname;
+  if (path === "/create-account") return "create-account";
+  if (path === "/forgot-password") return "forgot-password";
+  return "sign-in";
+}
+
+function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (email: string) => void}) {
+  const [email, setEmail] = useState("");
+  const [codeRequested, setCodeRequested] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const values = new FormData(event.currentTarget);
+    const address = email.trim();
+    const password = String(values.get("password") ?? "");
+    if (codeRequested && password !== values.get("confirm_password")) {
+      setError("The passwords don’t match.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      if (codeRequested) {
+        await request("/auth/password/reset/confirm", undefined, {
+          method: "POST",
+          body: JSON.stringify({email: address, code: String(values.get("code") ?? "").trim(), password}),
+        });
+        onReset(address);
+      } else {
+        await request("/auth/password/reset/request", undefined, {
+          method: "POST", body: JSON.stringify({email: address}),
+        });
+        setCodeRequested(true);
+      }
+    } catch (failure) {
+      setError(failure instanceof ApiError && failure.status === 429
+        ? "Too many attempts. Try again in a few minutes."
+        : failure instanceof ApiError ? failure.message : "Couldn’t reach AQMS. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="citizen-shell civic-auth-shell">
+    <main className="civic-auth-card">
+      <div className="citizen-brand">AQMS</div>
+      <h1>{codeRequested ? "Reset password" : "Forgot password"}</h1>
+      {codeRequested
+        ? <p role="status">If this email belongs to a verified AQMS account, a reset code was requested. Check your inbox and spam folder.</p>
+        : <p>Enter the verified email address for your AQMS account. Super Admin password resets go through the deployment operator.</p>}
+      {error && <p className="civic-alert-error" role="alert">{error}</p>}
+      <form onSubmit={event => void submit(event)}>
+        <label>Email address
+          <input type="email" value={email} onChange={event => setEmail(event.target.value)}
+            readOnly={codeRequested} autoComplete="email" required maxLength={200} />
+        </label>
+        {codeRequested && <>
+          <label>Reset code
+            <input name="code" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+              required minLength={32} maxLength={32} />
+          </label>
+          <label>New password
+            <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
+          </label>
+          <label>Confirm new password
+            <input name="confirm_password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
+          </label>
+        </>}
+        <button disabled={busy}>{busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
+        {codeRequested && <button type="button" className="secondary" disabled={busy}
+          onClick={() => { setError(""); setCodeRequested(false); }}>Request another code</button>}
+      </form>
+      <p><a href="/sign-in" onClick={event => navClick(event, onBack)}>Back to sign in</a></p>
+    </main>
+  </div>;
+}
+
 function AuthView({signedIn}: {signedIn: (token: string) => void}) {
-  const [mode, setMode] = useState<"sign-in" | "create-account">(() =>
-    window.location.pathname === "/create-account" ? "create-account" : "sign-in"
-  );
+  const [mode, setMode] = useState<AuthMode>(currentAuthMode);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
@@ -56,11 +137,13 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
 
   useEffect(() => {
     const current = window.location.pathname + window.location.search;
-    if (window.location.pathname !== "/sign-in" && window.location.pathname !== "/create-account" && window.location.pathname !== "/") {
+    if (!["/sign-in", "/create-account", "/forgot-password", "/"].includes(window.location.pathname)) {
       sessionStorage.setItem(RETURN_PATH_KEY, current);
     }
     const onPop = () => {
-      setMode(window.location.pathname === "/create-account" ? "create-account" : "sign-in");
+      setMode(currentAuthMode());
+      setPassword("");
+      setNotice("");
       setError("");
     };
     window.addEventListener("popstate", onPop);
@@ -68,11 +151,12 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
   }, []);
 
   useEffect(() => {
-    document.title = `${mode === "create-account" ? "Create account" : "Sign in"} · AQMS`;
+    const title = mode === "forgot-password" ? "Forgot password" : mode === "create-account" ? "Create account" : "Sign in";
+    document.title = `${title} · AQMS`;
   }, [mode]);
 
-  function switchMode(next: "sign-in" | "create-account", flash = "") {
-    const target = next === "create-account" ? "/create-account" : "/sign-in";
+  function switchMode(next: AuthMode, flash = "") {
+    const target = "/" + next;
     if (window.location.pathname !== target) window.history.pushState(null, "", target);
     setMode(next);
     setPassword("");
@@ -110,6 +194,9 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
     }
   }
 
+  if (mode === "forgot-password") return <PasswordRecovery onBack={() => switchMode("sign-in")}
+    onReset={address => { setEmail(address); switchMode("sign-in", "Password updated. Sign in with your new password."); }} />;
+
   return <div className="citizen-shell civic-auth-shell">
     <main className="civic-auth-card">
       <div className="citizen-brand">AQMS</div>
@@ -142,6 +229,8 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
               {showPassword ? "Hide" : "Show"}
             </button>
           </div>
+          {mode === "sign-in" && <p><a href="/forgot-password"
+            onClick={event => navClick(event, () => switchMode("forgot-password"))}>Forgot password?</a></p>}
         </div>
         <button disabled={busy}>{busy ? "Working…" : mode === "create-account" ? "Create account" : "Sign in"}</button>
       </form>
@@ -743,7 +832,8 @@ function AuthenticatedPortal({token, onSignOut}: {token: string; onSignOut: () =
         } else if (
           window.location.pathname === "/" ||
           window.location.pathname === "/sign-in" ||
-          window.location.pathname === "/create-account"
+          window.location.pathname === "/create-account" ||
+          window.location.pathname === "/forgot-password"
         ) {
           window.history.replaceState(null, "", defaultLandingForRole(value.role));
         }

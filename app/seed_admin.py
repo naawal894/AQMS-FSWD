@@ -55,6 +55,8 @@ def seed_admin_account(
             if update_existing:
                 existing_by_email.name = normalized_name
                 existing_by_email.password_hash = passwords.hash(raw_password)
+                existing_by_email.auth_version += 1
+                existing_by_email.password_reset_hash = None
                 db.add(
                     AuditEvent(
                         actor_id=existing_by_email.id,
@@ -86,6 +88,8 @@ def seed_admin_account(
             "region_id": existing_by_email.region_id,
         }
         existing_by_email.role = "super_admin"
+        existing_by_email.auth_version += 1
+        existing_by_email.password_reset_hash = None
         existing_by_email.province_id = None
         existing_by_email.region_id = None
         existing_by_email.is_active = True

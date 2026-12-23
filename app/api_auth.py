@@ -5,7 +5,7 @@ from secrets import token_urlsafe
 from typing import Annotated
 
 import jwt
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
@@ -16,7 +16,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import SessionLocal, get_db
 from app.mail import deliver, is_configured
 from app.models import User
 
@@ -91,7 +91,7 @@ def current_user(token: Annotated[str, Depends(bearer)], db: Database) -> User:
     except (jwt.InvalidTokenError, ValueError, TypeError):
         raise unauthorized() from None
     user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or payload.get("av", 0) != user.auth_version:
         raise unauthorized()
     return user
 
@@ -115,13 +115,19 @@ def authenticate(db: Session, email: str, password: str) -> SessionToken:
         raise unauthorized() from None
     if not valid:
         raise unauthorized()
+    version = user.auth_version
     if upgraded:
-        user.password_hash = upgraded
+        changed = db.execute(update(User).where(
+            User.id == user.id, User.password_hash == user.password_hash, User.auth_version == version,
+        ).values(password_hash=upgraded))
+        if changed.rowcount != 1:
+            db.rollback()
+            raise unauthorized()
         db.commit()
     now = datetime.now(timezone.utc)
     token = jwt.encode(
         {"sub": str(user.id), "iss": issuer, "aud": audience,
-         "iat": now, "exp": now + timedelta(minutes=30)},
+         "iat": now, "exp": now + timedelta(minutes=30), "av": version},
         signing_key(),
         algorithm="HS256",
     )
@@ -174,6 +180,63 @@ def update_profile(data: ProfileUpdate, user: CurrentUser, db: Database):
 class EmailChallenge(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: str = Field(min_length=32, max_length=32)
+
+
+class PasswordResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr = Field(max_length=200)
+
+
+class PasswordResetConfirmation(PasswordResetRequest):
+    code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
+    password: str = Field(min_length=12, max_length=128)
+
+
+def send_password_reset(email: str) -> None:
+    now = datetime.now(timezone.utc)
+    code = token_urlsafe(24)
+    with SessionLocal() as db:
+        issued = db.execute(update(User).where(
+            User.email == email, User.is_active.is_(True), User.email_verified_at.is_not(None),
+            User.role != "super_admin",
+            or_(User.password_reset_at.is_(None), User.password_reset_at < now - timedelta(minutes=15)),
+        ).values(password_reset_hash=sha256(code.encode()).hexdigest(), password_reset_at=now))
+        if issued.rowcount != 1:
+            return
+        db.commit()
+
+    deliver(email, "Reset your AQMS password",
+            f"Enter this code on the AQMS password recovery page within 30 minutes:\n\n{code}\n\n"
+            "If you didn’t request this, you can ignore this email.")
+
+
+@router.post("/password/reset/request", status_code=202)
+def request_password_reset(data: PasswordResetRequest, tasks: BackgroundTasks):
+    if not is_configured():
+        raise HTTPException(503, "Password recovery is temporarily unavailable")
+    tasks.add_task(send_password_reset, data.email.lower())
+    return {"status": "accepted"}
+
+
+@router.post("/password/reset/confirm", status_code=204)
+def confirm_password_reset(data: PasswordResetConfirmation, db: Database):
+    now = datetime.now(timezone.utc)
+    match = (
+        User.email == data.email.lower(), User.is_active.is_(True), User.email_verified_at.is_not(None),
+        User.role != "super_admin",
+        User.password_reset_hash == sha256(data.code.encode()).hexdigest(),
+        User.password_reset_at >= now - timedelta(minutes=30),
+    )
+    if db.scalar(select(User.id).where(*match)) is None:
+        raise HTTPException(422, "The password reset code is invalid or expired")
+    changed = db.execute(update(User).where(*match).values(
+        password_hash=passwords.hash(data.password), password_reset_hash=None,
+        auth_version=User.auth_version + 1,
+    ))
+    if changed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(422, "The password reset code is invalid or expired")
+    db.commit()
 
 
 @router.post("/email/challenge", status_code=202)

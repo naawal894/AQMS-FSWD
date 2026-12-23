@@ -1,9 +1,10 @@
 import secrets
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
@@ -91,6 +92,71 @@ def test_email_challenge_verifies_only_the_requesting_account(api, monkeypatch):
     assert verified.status_code == 200
     assert verified.json()["email_verified_at"] is not None
     assert client.post("/api/v1/auth/email/verify", headers=owner, json=payload).status_code == 422
+
+
+def test_password_reset_uses_verified_email_and_revokes_sessions(api, monkeypatch):
+    client, engine = api
+    owner_email = "recovery-owner@example.com"
+    owner_id, old_headers = register_and_login(client, owner_email)
+    other_id, _ = register_and_login(client, "unverified@example.com")
+    admin_id, _ = register_and_login(client, "operator@example.com")
+    with Session(engine) as db:
+        db.get(User, owner_id).email_verified_at = datetime.now(timezone.utc)
+        admin = db.get(User, admin_id)
+        admin.role = "super_admin"
+        admin.email_verified_at = datetime.now(timezone.utc)
+        db.commit()
+
+    monkeypatch.setattr("app.api_auth.SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr("app.api_auth.is_configured", lambda: True)
+    messages = []
+    monkeypatch.setattr("app.api_auth.deliver", lambda *message: messages.append(message) or "sent")
+    request_code = "/api/v1/auth/password/reset/request"
+    confirm = "/api/v1/auth/password/reset/confirm"
+    for address in (owner_email, owner_email, "unverified@example.com", "unknown@example.com", "operator@example.com"):
+        response = client.post(request_code, json={"email": address})
+        assert response.status_code == 202 and response.json() == {"status": "accepted"}
+    assert len(messages) == 1 and messages[0][0] == owner_email
+    code = messages[0][2].splitlines()[2]
+    with Session(engine) as db:
+        assert db.get(User, owner_id).password_reset_hash != code
+        assert db.get(User, other_id).password_reset_hash is None
+        assert db.get(User, admin_id).password_reset_hash is None
+    password = secrets.token_urlsafe(20)
+    payload = {"email": owner_email, "code": code, "password": password}
+    assert client.post(confirm, json={**payload, "email": "unverified@example.com"}).status_code == 422
+    assert client.post(confirm, json={**payload, "code": secrets.token_urlsafe(24)}).status_code == 422
+    assert client.get("/api/v1/auth/me", headers=old_headers).status_code == 200
+    assert client.post(confirm, json=payload).status_code == 204
+    assert client.post(confirm, json=payload).status_code == 422
+    assert client.get("/api/v1/auth/me", headers=old_headers).status_code == 401
+    assert client.post("/api/v1/auth/login", json={"email": owner_email, "password": password}).status_code == 200
+
+
+def test_password_reset_rejects_expired_codes_and_reissues_after_cooldown(api, monkeypatch):
+    client, engine = api
+    email = "recovery-expired@example.com"
+    owner_id, old_headers = register_and_login(client, email)
+    with Session(engine) as db:
+        db.get(User, owner_id).email_verified_at = datetime.now(timezone.utc)
+        db.commit()
+    monkeypatch.setattr("app.api_auth.SessionLocal", sessionmaker(bind=engine))
+    monkeypatch.setattr("app.api_auth.is_configured", lambda: True)
+    messages = []
+    monkeypatch.setattr("app.api_auth.deliver", lambda *message: messages.append(message) or "sent")
+    request_code = "/api/v1/auth/password/reset/request"
+    confirm = "/api/v1/auth/password/reset/confirm"
+    assert client.post(request_code, json={"email": email}).status_code == 202
+    with Session(engine) as db:
+        db.get(User, owner_id).password_reset_at = datetime.now(timezone.utc) - timedelta(minutes=31)
+        db.commit()
+    payload = {"email": email, "password": secrets.token_urlsafe(20), "code": messages[0][2].splitlines()[2]}
+    assert client.post(confirm, json=payload).status_code == 422
+    assert client.get("/api/v1/auth/me", headers=old_headers).status_code == 200
+    assert client.post(request_code, json={"email": email}).status_code == 202
+    assert len(messages) == 2
+    assert client.post(confirm, json=payload).status_code == 422
+    assert client.post(confirm, json={**payload, "code": messages[1][2].splitlines()[2]}).status_code == 204
 
 
 def test_favorites_and_profile_are_owner_scoped(api):
