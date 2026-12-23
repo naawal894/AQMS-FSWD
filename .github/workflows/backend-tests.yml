@@ -1,0 +1,112 @@
+name: AQMS Backend Tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sqlite-fast:
+    name: SQLite Fast Unit & API RBAC Suite
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: sqlite:///./aqms_ci_fast.sqlite3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify Alembic upgrade & single head on SQLite
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m app.seed
+          AQMS_ADMIN_EMAIL="ci-admin@example.com" AQMS_ADMIN_PASSWORD="ci-super-admin-password-123" python -m app.seed_admin
+          AQMS_ADMIN_EMAIL="ci-admin@example.com" AQMS_ADMIN_PASSWORD="ci-super-admin-password-123" python -m app.seed_admin
+      - name: Run unit, API access, worker, mail, and migration tests
+        run: |
+          python -m pytest -q \
+            tests/test_admin_seed.py \
+            tests/test_api_access.py \
+            tests/test_aqms.py \
+            tests/test_mail.py \
+            tests/test_release_workers.py \
+            tests/test_workflow_migration.py
+
+  api:
+    name: PostgreSQL 16 Full Integration & OpenAPI Contract
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: aqms
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: aqms_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U aqms -d aqms_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      DATABASE_URL: postgresql+psycopg://aqms:ci-only@localhost:5432/aqms_ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Apply Alembic migrations and seed geography & admin
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
+          python -m app.seed
+          AQMS_ADMIN_EMAIL="pg-admin@example.com" \
+          AQMS_ADMIN_PASSWORD="pg-super-admin-password-123" \
+          AQMS_WAQI_STATIONS="Lahore:11765" \
+          python -m app.seed_admin
+      - name: Run full PostgreSQL & ML pytest suite
+        run: |
+          mkdir -p results
+          python -m pytest -q --junitxml=results/pytest-postgres.xml
+      - name: Export OpenAPI v1 contract
+        run: |
+          AQMS_JWT_SECRET="ci-openapi-export-signing-secret-32-bytes" python - <<'PY'
+          import json
+          from pathlib import Path
+          from app.main import app
+
+          schema = app.openapi()
+          Path("results/openapi.json").write_text(json.dumps(schema, indent=2), encoding="utf-8")
+          print(f"Exported OpenAPI schema with {len(schema.get('paths', {}))} paths.")
+          PY
+      - name: Write test summary
+        if: always()
+        run: |
+          {
+            echo "### PostgreSQL 16 Integration & API Contract Summary"
+            echo "- Database: \`postgres:16\` (\`aqms_ci\`)"
+            echo "- Alembic head verified and \`app.seed\` + \`app.seed_admin\` executed"
+            if [ -f results/openapi.json ]; then
+              python - <<'PY'
+          import json
+          schema = json.loads(open("results/openapi.json", encoding="utf-8").read())
+          print(f"- Documented REST paths: **{len(schema.get('paths', {}))}**")
+          PY
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload JUnit & OpenAPI artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aqms-backend-test-evidence
+          path: |
+            results/pytest-postgres.xml
+            results/openapi.json
+          if-no-files-found: warn
