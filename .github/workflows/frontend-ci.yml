@@ -1,0 +1,46 @@
+name: AQMS Frontend CI
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend-build:
+    name: TypeScript Typecheck & Vite Production Bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Typecheck TypeScript strictly
+        run: npx tsc --noEmit
+      - name: Build production bundle
+        run: npm run build
+      - name: Verify bundle artifacts & report sizes
+        run: |
+          test -f dist/index.html
+          {
+            echo "### Frontend Production Bundle"
+            echo "| Asset | Size (bytes) |"
+            echo "| --- | ---: |"
+            for f in dist/index.html dist/assets/*; do
+              [ -f "$f" ] && printf "| \`%s\` | %s |\n" "$(basename "$f")" "$(wc -c < "$f")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload compiled static frontend
+        uses: actions/upload-artifact@v4
+        with:
+          name: aqms-frontend-dist
+          path: frontend/dist
+          if-no-files-found: error

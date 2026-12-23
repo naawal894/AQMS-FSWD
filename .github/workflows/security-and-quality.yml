@@ -1,0 +1,90 @@
+name: AQMS Security & Quality Gates
+
+on:
+  workflow_call:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-and-deps:
+    name: Secret Hygiene, Bytecode & Python Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Verify no secret or local database files are tracked in Git
+        run: |
+          set -euo pipefail
+          forbidden="$(git ls-files | grep -E '(^|/)\.env($|\.)|\.pem$|\.key$|\.sqlite3$|\.db$' | grep -v '\.env\.example$' || true)"
+          if [ -n "$forbidden" ]; then
+            echo "::error::Tracked secret or database file detected:"
+            echo "$forbidden"
+            exit 1
+          fi
+      - name: Compile Python sources and verify Alembic schema drift
+        run: |
+          set -euo pipefail
+          python -m pip install -r requirements.txt pip-audit
+          python -m compileall -q app migrations tests
+          heads="$(DATABASE_URL=sqlite:///./check.db python -m alembic heads | wc -l)"
+          test "$heads" -eq 1
+          DATABASE_URL=sqlite:///./check.db python -m alembic upgrade head
+          DATABASE_URL=sqlite:///./check.db python -m alembic check
+          rm -f check.db
+      - name: Audit Python dependencies (pip-audit)
+        run: |
+          set -euo pipefail
+          python -m pip_audit -r requirements.txt --desc on | tee pip-audit.txt
+          {
+            echo "### Python Dependency Vulnerability Audit"
+            echo '```text'
+            cat pip-audit.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  compose-and-docker-config:
+    name: Docker Compose & Non-Root Container Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose manifest and non-root Dockerfiles
+        run: |
+          set -euo pipefail
+          POSTGRES_PASSWORD="validate-only-password" \
+          DATABASE_URL="postgresql+psycopg://aqms:validate-only-password@postgres:5432/aqms" \
+          AQMS_JWT_SECRET="validate-only-jwt-secret-at-least-32-bytes" \
+          docker compose config --quiet
+          grep -q '^USER aqms' Dockerfile
+          grep -q 'nginx-unprivileged' frontend/Dockerfile
+
+  trivy-fs-scan:
+    name: Trivy Filesystem & Dockerfile Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy vulnerability and misconfiguration scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Publish Trivy report to summary
+        if: always()
+        run: |
+          {
+            echo "### Trivy High/Critical Security Scan"
+            echo '```text'
+            cat trivy-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
