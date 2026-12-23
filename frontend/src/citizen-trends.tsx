@@ -1,0 +1,200 @@
+import { useEffect, useState } from "react";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
+import { epoch, timestamp } from "./api";
+import type { Observation, Region, RequestApi, Snapshot } from "./api";
+import { useResource } from "./citizen-data";
+
+const hourMs = 3_600_000;
+const rangeOptions = [24, 72, 168];
+const seriesColors = ["#203b5d", "#904319", "#624684", "#236146"];
+const tick = new Intl.DateTimeFormat("en-PK", {timeZone: "Asia/Karachi", month: "short", day: "numeric", hour: "numeric"});
+type Point = {time: number; aqi: number};
+type Series = {name: string; points: Point[]; color: string};
+type Forecast =
+  | {status: "unavailable"; reason: string}
+  | {
+      status: "predicted"; issued_at: string; last_observed_at: string; version: string;
+      evaluation: {mae: number; rmse: number}; evaluation_origins: number;
+      points: {forecast_for: string; predicted_aqi: number}[];
+    };
+
+function observationPoints(readings: Observation[]): Point[] {
+  return readings.map(reading => ({time: epoch(reading.recorded_at), aqi: reading.aqi}))
+    .filter(point => Number.isFinite(point.time) && Number.isFinite(point.aqi))
+    .sort((first, second) => first.time - second.time);
+}
+
+function TimeRange({hours, onChange}: {hours: number; onChange: (hours: number) => void}) {
+  return <label className="citizen-range">Time range
+    <select value={hours} onChange={event => onChange(Number(event.target.value))}>
+      {rangeOptions.map(option => <option key={option} value={option}>{option} hours</option>)}
+    </select>
+  </label>;
+}
+
+function DataTable({series, column}: {series: Series[]; column: string}) {
+  return <details className="citizen-data-table">
+    <summary>View data table</summary>
+    {series.filter(item => item.points.length).map(({name, points}) => <table key={name}>
+      <caption>{name}</caption>
+      <thead><tr><th scope="col">Time (PKT)</th><th scope="col">{column}</th></tr></thead>
+      <tbody>{points.map(({time, aqi}, index) => <tr key={time + ":" + index}>
+        <td>{timestamp(new Date(time).toISOString())}</td><td>{aqi}</td>
+      </tr>)}</tbody>
+    </table>)}
+  </details>;
+}
+
+function ObservedChart({series, window}: {series: Series[]; window?: [number, number]}) {
+  return <>
+    <p className="citizen-note">Each point is a recorded observation. Times are in PKT.</p>
+    <ul className="citizen-series-key">
+      {series.map(item => <li key={item.name}><span style={{backgroundColor: item.color}} />{item.name}</li>)}
+    </ul>
+    <div className="citizen-chart">
+      <ResponsiveContainer>
+        <ScatterChart margin={{top: 8, right: 12, bottom: 6, left: 0}}>
+          <CartesianGrid stroke="#d4d9df" vertical={false} />
+          <XAxis dataKey="time" type="number" scale="time" domain={window ?? [(min: number) => min - hourMs / 2, (max: number) => max + hourMs / 2]}
+            minTickGap={36} tick={{fontSize: 12}} tickFormatter={value => tick.format(Number(value))} />
+          <YAxis dataKey="aqi" name="Observed AQI" width={42} tick={{fontSize: 12}} />
+          <Tooltip cursor={{stroke: "#788597"}} formatter={(value, name) => name === "time"
+            ? [timestamp(new Date(Number(value)).toISOString()), "Observed"] : [value, "AQI"]} />
+          {series.map((item, index) => <Scatter key={item.name} name={item.name} data={item.points}
+            shape={index === 1 ? "square" : index === 2 ? "triangle" : index === 3 ? "diamond" : "circle"}
+            fill={item.color} isAnimationActive={false} />)}
+        </ScatterChart>
+      </ResponsiveContainer>
+    </div>
+    <DataTable series={series} column="Observed AQI" />
+  </>;
+}
+
+export function CityHistory({city, api, revision}: {city: Snapshot["city"]; api: RequestApi; revision: number}) {
+  const [hours, setHours] = useState(72);
+  const [retry, setRetry] = useState(0);
+  const history = useResource<Observation[]>(api, `/cities/${city.id}/history?hours=${hours}`, revision + retry);
+  const points = observationPoints(history.data ?? []);
+  return <section className="citizen-panel" aria-label="Observed AQI" aria-busy={history.loading}>
+    <div className="citizen-section-heading"><h2>Observed AQI</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    {history.loading && <p role="status">Loading observations…</p>}
+    {history.error && <p role="alert">Couldn’t load observation history.{" "}
+      <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
+    {history.data && (points.length
+      ? <ObservedChart series={[{name: city.name, points, color: seriesColors[0]}]} />
+      : <p className="citizen-note">No observations were recorded in this time range.</p>)}
+  </section>;
+}
+
+export function CityForecast({city, api, revision}: {city: Snapshot["city"]; api: RequestApi; revision: number}) {
+  const [hours, setHours] = useState(24);
+  const [retry, setRetry] = useState(0);
+  const forecast = useResource<Forecast>(api, `/cities/${city.id}/forecast?hours=${hours}`, revision + retry);
+  const run = forecast.data?.status === "predicted" ? forecast.data : undefined;
+  const points = (run?.points ?? []).map(item => ({time: epoch(item.forecast_for), aqi: item.predicted_aqi}))
+    .filter(item => Number.isFinite(item.time) && Number.isFinite(item.aqi))
+    .sort((first, second) => first.time - second.time);
+  const chartPoints: {time: number; aqi: number | null}[] = [];
+  points.forEach((point, index) => {
+    const previous = points[index - 1];
+    if (previous && point.time - previous.time > hourMs) chartPoints.push({time: previous.time + hourMs, aqi: null});
+    chartPoints.push(point);
+  });
+  return <section className="citizen-panel" aria-label="Forecast" aria-busy={forecast.loading}>
+    <div className="citizen-section-heading"><h2>Forecast</h2>
+      <label className="citizen-range">Horizon<select value={hours} onChange={event => setHours(Number(event.target.value))}>
+        <option value={24}>24 hours</option><option value={48}>48 hours</option>
+      </select></label>
+    </div>
+    {forecast.loading && <p role="status">Loading forecast…</p>}
+    {forecast.error && <p role="alert">Couldn’t load the forecast.{" "}
+      <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
+    {forecast.data?.status === "unavailable" && <p className="citizen-note">No recent forecast from verified station history.</p>}
+    {run && points.length === 0 && <p className="citizen-note">No forecast points are available for this horizon.</p>}
+    {run && points.length > 0 && <>
+      <p className="citizen-note">Predicted AQI · Issued {timestamp(run.issued_at)}</p>
+      {points.length < hours && <p className="citizen-note">{points.length} of {hours} hourly forecast points available.</p>}
+      <div className="citizen-chart">
+        <ResponsiveContainer>
+          <LineChart data={chartPoints} margin={{top: 8, right: 12, bottom: 6, left: 0}}>
+            <CartesianGrid stroke="#d4d9df" vertical={false} />
+            <XAxis dataKey="time" type="number" scale="time" domain={["dataMin", "dataMax"]}
+              minTickGap={36} tick={{fontSize: 12}} tickFormatter={value => tick.format(Number(value))} />
+            <YAxis width={42} tick={{fontSize: 12}} />
+            <Tooltip labelFormatter={value => timestamp(new Date(Number(value)).toISOString())} />
+            <Line dataKey="aqi" name="Predicted AQI" stroke="#624684" strokeWidth={2} strokeDasharray="6 4"
+              dot={{r: 2}} connectNulls={false} isAnimationActive={false} />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <DataTable series={[{name: city.name, points, color: "#624684"}]} column="Predicted AQI" />
+      <details><summary>Forecast method and evaluation</summary>
+        <p>Model {run.version} · Last observation {timestamp(run.last_observed_at)}</p>
+        {run.evaluation && <p>MAE {run.evaluation.mae.toFixed(1)} · RMSE {run.evaluation.rmse.toFixed(1)}
+          {" · "}{run.evaluation_origins} evaluation origins</p>}
+      </details>
+    </>}
+  </section>;
+}
+
+export function CityComparison({api, cityOptions, regions}: {
+  api: RequestApi; cityOptions: Snapshot["city"][]; regions?: Region[];
+}) {
+  const [selection, setSelection] = useState<number[]>([]);
+  const [hours, setHours] = useState(72);
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{key: string; series: Series[]; failed: string[]; window: [number, number]}>();
+  const key = [hours, retry, ...selection].join("/");
+  useEffect(() => {
+    if (selection.length < 2) return;
+    const controller = new AbortController();
+    const end = Date.now();
+    const start = end - hours * hourMs;
+    const selected = selection.map(id => cityOptions.find(city => city.id === id)).filter(city => city !== undefined);
+    Promise.allSettled(selected.map(city => api<Observation[]>(
+      `/cities/${city.id}/history?hours=${hours}`, {signal: controller.signal},
+    ))).then(results => {
+      if (controller.signal.aborted) return;
+      const failed: string[] = [];
+      const series: Series[] = [];
+      results.forEach((item, index) => {
+        const city = selected[index];
+        const name = comparisonLabel(city, cityOptions, regions);
+        if (item.status === "rejected") failed.push(name);
+        else series.push({name, color: seriesColors[index],
+          points: observationPoints(item.value).filter(point => point.time >= start && point.time <= end)});
+      });
+      setResult({key, series, failed, window: [start, end]});
+    });
+    return () => controller.abort();
+  }, [api, cityOptions, hours, key, regions, selection]);
+  const current = result?.key === key ? result : undefined;
+  return <section className="citizen-panel" aria-label="City comparison">
+    <div className="citizen-section-heading"><h2>Observed AQI by city</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    <details className="citizen-comparison-picker">
+      <summary>Choose cities ({selection.length} selected)</summary>
+      <div className="citizen-checkboxes">
+        {cityOptions.map(city => <label key={city.id}>
+          <input type="checkbox" checked={selection.includes(city.id)} disabled={selection.length >= 4 && !selection.includes(city.id)}
+            onChange={event => setSelection(event.target.checked ? [...selection, city.id] : selection.filter(id => id !== city.id))} />
+          {" "}{comparisonLabel(city, cityOptions, regions)}
+        </label>)}
+      </div>
+    </details>
+    {selection.length < 2 && <p className="citizen-note">Choose two to four cities to compare.</p>}
+    {selection.length >= 2 && !current && <p role="status">Loading observations…</p>}
+    {current?.failed.length ? <p role="alert">Couldn’t load {current.failed.join(", ")}.{" "}
+      <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button>
+    </p> : null}
+    {current?.series.filter(item => item.points.length === 0).map(item =>
+      <p className="citizen-note" key={item.name}>No observations for {item.name} in this time range.</p>)}
+    {current?.series.some(item => item.points.length > 0) &&
+      <ObservedChart series={current.series.filter(item => item.points.length > 0)} window={current.window} />}
+  </section>;
+}
+
+function comparisonLabel(city: Snapshot["city"], choices: Snapshot["city"][], regions?: Region[]) {
+  if (!choices.some(other => other.id !== city.id && other.name === city.name)) return city.name;
+  const region = regions?.find(item => item.id === city.region_id);
+  return `${city.name} · ${region?.name ?? "City #" + city.id}`;
+}
