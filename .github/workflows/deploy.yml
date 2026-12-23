@@ -1,0 +1,170 @@
+name: Deploy published AQMS images to Oracle Cloud VM
+
+on:
+  workflow_run:
+    workflows: ["AQMS integration and Docker images"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full 40-char commit SHA on main (leave empty to deploy latest main HEAD)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aqms-production
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Resolve Release Revision
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && vars.AQMS_AUTO_DEPLOY == 'true' &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.resolve.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve and validate commit SHA on main
+        id: resolve
+        shell: bash
+        env:
+          INPUT_SHA: ${{ inputs.revision }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$INPUT_SHA" ]]; then
+            target="$INPUT_SHA"
+          elif [[ -n "$RUN_SHA" ]]; then
+            target="$RUN_SHA"
+          else
+            target="$(git rev-parse HEAD)"
+          fi
+          [[ "$target" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::Revision '$target' must be a full 40-character commit SHA."
+            exit 1
+          }
+          git merge-base --is-ancestor "$target" HEAD || {
+            echo "::error::The release revision $target must be an ancestor of main."
+            exit 1
+          }
+          if [[ -n "$RUN_SHA" && "$target" != "$(git rev-parse HEAD)" ]]; then
+            echo "::notice::A newer release is already on main."
+            exit 0
+          fi
+          echo "revision=$target" >> "$GITHUB_OUTPUT"
+
+  compose:
+    name: Deploy & Health-Check Oracle Cloud VM
+    needs: preflight
+    if: needs.preflight.outputs.revision != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Deploy release to Oracle VM with automatic rollback on failure
+        shell: bash
+        env:
+          REVISION: ${{ needs.preflight.outputs.revision }}
+          DEPLOY_HOST: ${{ vars.AQMS_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.AQMS_DEPLOY_USER }}
+          SSH_KEY: ${{ secrets.AQMS_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.AQMS_DEPLOY_KNOWN_HOSTS }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DEPLOY_HOST" || -z "$DEPLOY_USER" || -z "$SSH_KEY" || -z "$KNOWN_HOSTS" ]]; then
+            echo "::error::Configure AQMS_DEPLOY_HOST and AQMS_DEPLOY_USER variables and AQMS_DEPLOY_SSH_KEY and AQMS_DEPLOY_KNOWN_HOSTS secrets."
+            exit 1
+          fi
+          [[ "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$GHCR_USER" =~ ^[a-zA-Z0-9][a-zA-Z0-9-]*$ ]]
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -f "$ssh_dir/key" "$ssh_dir/known_hosts" "$ssh_dir/compose.yaml"; rmdir "$ssh_dir"' EXIT
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > "$ssh_dir/key"
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > "$ssh_dir/known_hosts"
+          git show "$REVISION:compose.yaml" > "$ssh_dir/compose.yaml"
+          read -r manifest_hash _ < <(sha256sum "$ssh_dir/compose.yaml")
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          ssh_options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o IdentitiesOnly=yes -i "$ssh_dir/key")
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${ssh_options[@]}" "$host" \
+            "umask 077; mkdir -p /srv/aqms/releases/$REVISION && cat > /srv/aqms/releases/$REVISION/compose.yaml" \
+            < "$ssh_dir/compose.yaml"
+          docker_config="$(ssh "${ssh_options[@]}" "$host" 'mktemp -d /srv/aqms/.ghcr.XXXXXXXX')"
+          [[ "$docker_config" =~ ^/srv/aqms/\.ghcr\.[a-zA-Z0-9]{8}$ ]]
+          trap 'ssh "${ssh_options[@]}" "$host" "rm -f $docker_config/config.json; rmdir $docker_config" || true; rm -f "$ssh_dir/key" "$ssh_dir/known_hosts" "$ssh_dir/compose.yaml"; rmdir "$ssh_dir"' EXIT
+          printf '%s\n' "$GHCR_TOKEN" | ssh "${ssh_options[@]}" "$host" \
+            "DOCKER_CONFIG=$docker_config docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+          ssh "${ssh_options[@]}" "$host" bash -s -- "$registry" "$REVISION" "$manifest_hash" "$docker_config" <<'REMOTE'
+          set -euo pipefail
+          cd /srv/aqms
+          umask 077
+          export DOCKER_CONFIG="$4"
+          exec 9>.deploy.lock
+          flock -n 9 || { echo "Another AQMS deployment is running." >&2; exit 1; }
+          manifest="releases/$2/compose.yaml"
+          printf '%s  %s\n' "$3" "$manifest" | sha256sum --check --status
+
+          prev_rev=""
+          if [[ -f .active-release ]]; then
+            prev_rev="$(cat .active-release)"
+          fi
+
+          deploy_revision() {
+            local rev="$1"
+            local mf="releases/$rev/compose.yaml"
+            export AQMS_API_IMAGE="${registry_prefix}-api:$rev"
+            export AQMS_WEB_IMAGE="${registry_prefix}-web:$rev"
+            local compose=(docker compose --project-name aqms --project-directory /srv/aqms --env-file /srv/aqms/.env -f "$mf")
+            "${compose[@]}" config --quiet \
+              && "${compose[@]}" pull \
+              && "${compose[@]}" up -d --no-build --wait --wait-timeout 240 \
+              && "${compose[@]}" exec -T web wget -q -O /dev/null http://127.0.0.1:8080/monitor \
+              && "${compose[@]}" exec -T api python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=5).close()"
+          }
+
+          registry_prefix="$1"
+          if deploy_revision "$2"; then
+            if [[ -n "$prev_rev" && "$prev_rev" != "$2" ]]; then
+              printf '%s\n' "$prev_rev" > .previous-release
+            fi
+            printf '%s\n' "$2" > .active-release.tmp
+            mv .active-release.tmp .active-release
+            echo "AQMS deployed and healthy at revision $2."
+          else
+            echo "Deployment of $2 failed health checks!" >&2
+            if [[ -n "$prev_rev" && "$prev_rev" != "$2" && -f "releases/$prev_rev/compose.yaml" ]]; then
+              echo "Rolling back automatically to previous release $prev_rev..." >&2
+              deploy_revision "$prev_rev"
+            fi
+            exit 1
+          fi
+          REMOTE
+          {
+            echo "### Oracle Cloud VM Deployment Succeeded"
+            echo "- **Host:** \`$DEPLOY_HOST\`"
+            echo "- **Release SHA:** \`$REVISION\`"
+            echo "- **Checks passed:** PostgreSQL migrations, geography & admin seed, \`/ready\`, and \`/monitor\`"
+          } >> "$GITHUB_STEP_SUMMARY"
