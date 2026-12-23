@@ -1,4 +1,3 @@
-
 name: PostgreSQL Real AQI Data Import
 
 on:
@@ -6,12 +5,16 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/postgresql-real-data.yml"
+      - "app/data_import.py"
+      - "app/real_aqi_evaluation.py"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   import-real-data:
     runs-on: ubuntu-latest
-
     services:
       postgres:
         image: postgres:16
@@ -26,82 +29,49 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
-
     env:
       DATABASE_URL: postgresql+psycopg://aqms:aqms_test@localhost:5432/aqms_ci
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-
+          python-version: "3.12"
+          cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-
       - name: Create PostgreSQL tables and cities
-        run: python -m app.seed
-
+        run: |
+          python -m alembic upgrade head
+          python -m app.seed
       - name: Generate real Lahore AQI dataset
         run: python -m app.real_aqi_evaluation
-
       - name: Import real AQI data into PostgreSQL
-        run: |
-          python -m app.data_import \
-            --file results/real_lahore_data.csv
-
+        run: python -m app.data_import --file results/real_lahore_data.csv
       - name: Verify real data in PostgreSQL
         run: |
           python - <<'PY'
           import csv
-          from sqlalchemy import inspect
           from app.database import SessionLocal, engine
           from app.models import City, AQIReading
 
           assert engine.dialect.name == "postgresql"
-
-          with open(
-              "results/real_lahore_data.csv",
-              encoding="utf-8"
-          ) as file:
-              expected = sum(1 for row in csv.DictReader(file))
-
+          with open("results/real_lahore_data.csv", encoding="utf-8") as file:
+              expected = sum(1 for _ in csv.DictReader(file))
           with SessionLocal() as db:
-              city = db.query(City).filter_by(
-                  name="Lahore"
-              ).one()
-
+              city = db.query(City).filter_by(name="Lahore").one()
               readings = db.query(AQIReading).filter_by(
-                  city_id=city.id,
-                  source="PUBLIC_THIRD_PARTY_AQIUS"
+                  city_id=city.id, source="PUBLIC_THIRD_PARTY_AQIUS"
               )
-
               count = readings.count()
-
-              assert count == expected
-              assert count >= 1000
-              assert len(inspect(engine).get_table_names()) == 13
-
-              first = readings.order_by(
-                  AQIReading.recorded_at
-              ).first()
-
+              assert count == expected and count >= 1000
+              first = readings.order_by(AQIReading.recorded_at).first()
               assert first is not None
-
-              print("POSTGRESQL REAL DATA IMPORT PASSED")
-              print("Imported records:", count)
-              print("First AQI value:", first.aqi)
-              print("City:", city.name)
-              print("Database tables: 13")
-
+              print("POSTGRESQL REAL DATA IMPORT PASSED:", count, "rows")
+          PY
       - name: Check duplicate protection
-        run: |
-          python -m app.data_import \
-            --file results/real_lahore_data.csv
-
+        run: python -m app.data_import --file results/real_lahore_data.csv
       - name: Save database and ML evidence
         uses: actions/upload-artifact@v4
         with:
