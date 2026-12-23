@@ -36,6 +36,7 @@ export type Snapshot = {
   observation: Observation | null;
   freshness: string;
   provider_status: string | null;
+  station_configured?: boolean;
 };
 
 export function epoch(value: string) {

@@ -151,7 +151,7 @@ function ObservationPanel({snapshot, region, saved, busy, onSave, navigate}: {
         <h2 id="city-observation-title">{city.name}</h2>
         {observation && <><p className="citizen-aqi">{observation.aqi} <small>AQI</small></p>
           {severity && <p className="citizen-severity" style={{color: severity.color}}>{severity.label}</p>}</>}
-        {!observation && <p className="citizen-observation-empty">No reading available</p>}
+        {!observation && <p className="citizen-observation-empty">{freshnessLabel(snapshot)}</p>}
       </div>
       <div className="citizen-observation-meta">
         {observation && <>
@@ -225,6 +225,8 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const provinces = useResource<Province[]>(api, "/provinces", revision);
   const favorites = useResource<City[]>(api, "/favorites", savedRevision);
   const selected = catalogue.data?.find(item => item.city.id === location.city);
+  const recentCount = catalogue.data?.filter(item => item.freshness === "recent").length;
+  const cachedCount = catalogue.data?.filter(item => item.freshness === "cached").length;
   const cityOptions = useMemo(() => catalogue.data?.map(item => item.city) ?? [], [catalogue.data]);
   const saved = selected && favorites.data ? favorites.data.some(city => city.id === selected.city.id) : undefined;
 
@@ -330,6 +332,10 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
+          <p className="citizen-note">
+            {catalogue.data.length} cities · {recentCount} with recent readings · {cachedCount} with last reported readings
+            {" · "}{catalogue.data.length - (recentCount ?? 0) - (cachedCount ?? 0)} with no reading
+          </p>
           {selected ? <>
             <ObservationPanel snapshot={selected} region={regions.data?.find(region => region.id === selected.city.region_id)?.name}
               saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite()} />

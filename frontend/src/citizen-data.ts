@@ -33,6 +33,7 @@ export function aqiBand(value: number) {
 }
 
 export function freshnessLabel(snapshot: Snapshot) {
+  if (snapshot.station_configured === false) return "No monitored station";
   if (!snapshot.observation) return "No reading available";
   if (snapshot.freshness === "recent") return "Recent observation";
   if (snapshot.freshness === "cached") return "Last reported AQI";

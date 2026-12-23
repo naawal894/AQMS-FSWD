@@ -39,6 +39,7 @@ class CitySnapshot(BaseModel):
     observation: Observation | None
     freshness: str
     provider_status: str | None
+    station_configured: bool
 
 
 def city_scope(user: User):
@@ -101,7 +102,8 @@ def cities(db: Database, user: CurrentUser):
         else:
             freshness = "cached"
         result.append({"city": city, "observation": observation, "freshness": freshness,
-                       "provider_status": city.waqi_poll_status})
+                       "provider_status": city.waqi_poll_status,
+                       "station_configured": city.waqi_station_id is not None})
     return result
 
 
