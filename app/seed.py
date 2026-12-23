@@ -1,5 +1,7 @@
 
-from app.database import SessionLocal, create_tables
+from sqlalchemy import inspect
+
+from app.database import SessionLocal, create_tables, engine
 from app.models import Province, Region, City
 
 
@@ -37,7 +39,12 @@ locations = {
 
 
 def seed_database():
-    create_tables()
+    existing_tables = set(inspect(engine).get_table_names())
+    if engine.dialect.name == "postgresql":
+        if "alembic_version" not in existing_tables:
+            raise RuntimeError("Run 'python -m alembic upgrade head' before seeding PostgreSQL.")
+    elif "provinces" not in existing_tables:
+        create_tables()
     db = SessionLocal()
 
     try:
