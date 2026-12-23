@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aqms}
+      POSTGRES_USER: ${POSTGRES_USER:-aqms}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the PostgreSQL password}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+  migrate:
+    image: ${AQMS_API_IMAGE:-aqms-api:local}
+    build: .
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the PostgreSQL SQLAlchemy connection URL}
+      AQMS_ADMIN_EMAIL: ${AQMS_ADMIN_EMAIL:-}
+      AQMS_ADMIN_PASSWORD: ${AQMS_ADMIN_PASSWORD:-}
+      AQMS_ADMIN_NAME: ${AQMS_ADMIN_NAME:-AQMS Super Admin}
+      AQMS_ADMIN_UPDATE_EXISTING: ${AQMS_ADMIN_UPDATE_EXISTING:-false}
+      AQMS_WAQI_STATIONS: ${AQMS_WAQI_STATIONS:-}
+    command: ["sh", "-ec", "alembic upgrade head && python -m app.seed && python -m app.seed_admin --skip-if-unconfigured"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    image: ${AQMS_API_IMAGE:-aqms-api:local}
+    build: .
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the PostgreSQL SQLAlchemy connection URL}
+      AQMS_JWT_SECRET: ${AQMS_JWT_SECRET:?Set the API signing secret}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    restart: unless-stopped
+  worker:
+    image: ${AQMS_API_IMAGE:-aqms-api:local}
+    build: .
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?Set the PostgreSQL SQLAlchemy connection URL}
+      WAQI_API_TOKEN: ${WAQI_API_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      AQMS_WORKER_INTERVAL_SECONDS: ${AQMS_WORKER_INTERVAL_SECONDS:-900}
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  web:
+    image: ${AQMS_WEB_IMAGE:-aqms-web:local}
+    build:
+      context: ./frontend
+      args:
+        VITE_TILE_URL: ${VITE_TILE_URL:-}
+        VITE_TILE_ATTRIBUTION: ${VITE_TILE_ATTRIBUTION:-}
+    ports:
+      - "127.0.0.1:${AQMS_HTTP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
