@@ -219,6 +219,7 @@ The source timestamps do not specify a timezone. Asia/Karachi is assumed during 
 ### Generate Historical Evaluation Data
 
 ```bash
+python -m pip install -r requirements-analysis.txt
 python -m app.real_aqi_evaluation
 ```
 
