@@ -1,0 +1,29 @@
+:root {
+  font: 16px/1.5 "Source Sans 3", system-ui, sans-serif;
+  color: #182336;
+  background: #f5f4f0;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .65; cursor: not-allowed; }
+input:not([type=checkbox]):not([type=radio]), select, textarea {
+  width: 100%;
+  padding: .55rem .65rem;
+  margin-top: .3rem;
+}
+textarea { min-height: 5rem; resize: vertical; }
+p { margin: .55em 0; }
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .75rem;
+  background: white;
+  border-bottom: 1px solid #d4d9df;
+}
+form { display: grid; gap: 1rem; }
+dl { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0; }
+dt { font-size: .85rem; }
+dd { margin: 0; font-weight: 650; }
