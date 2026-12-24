@@ -195,7 +195,8 @@
   .citizen-primary-grid, .civic-split-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 @media (max-width: 767px) {
-  .citizen-topbar { min-height: 56px; padding: 6px 16px; }
+  .citizen-topbar { min-height: 56px; padding: 6px 16px; flex-wrap: wrap; gap: 6px 12px; }
+  .citizen-topbar .civic-inline-actions { min-width: 0; overflow-wrap: anywhere; }
   .citizen-session { gap: 6px; }
   .citizen-session span { display: none; }
   .citizen-main { padding: 16px; }
