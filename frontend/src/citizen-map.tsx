@@ -3,7 +3,12 @@ import L from "leaflet";
 import type { Snapshot } from "./api";
 import { timestamp } from "./api";
 import { aqiBand, displayedReading, freshnessLabel, sourceLabel } from "./citizen-data";
-import { pakistanBoundary } from "./pakistan-boundary";
+import {
+  PAKISTAN_BOUNDARY_ATTRIBUTION,
+  pakistanAdminBoundaries,
+  pakistanDisputedLines,
+} from "./pakistan-boundary";
+import type { AdminUnitProperties } from "./pakistan-boundary";
 import "leaflet/dist/leaflet.css";
 
 export const DEFAULT_TERRAIN_TILE_URL =
@@ -65,15 +70,23 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
     if (!container.current || !hasGeography) return;
     setTileError(false);
     const map = L.map(container.current, {scrollWheelZoom: false});
-    L.geoJSON(pakistanBoundary, {
+    L.geoJSON(pakistanAdminBoundaries, {
       interactive: false,
-      attribution: "Natural Earth",
-      style: {
-        color: "#0f4c3f",
-        weight: 1.25,
-        fillColor: "#1f6d5c",
-        fillOpacity: tileUrl ? 0.08 : 0.2,
+      attribution: PAKISTAN_BOUNDARY_ATTRIBUTION,
+      style: feature => {
+        const administered = (feature?.properties as AdminUnitProperties | undefined)?.status === "administered";
+        return {
+          color: "#0f4c3f",
+          weight: administered ? 1.2 : 1.1,
+          dashArray: administered ? "4 3" : undefined,
+          fillColor: administered ? "#2b7a68" : "#1f6d5c",
+          fillOpacity: tileUrl ? 0.08 : 0.2,
+        };
       },
+    }).addTo(map);
+    L.geoJSON(pakistanDisputedLines, {
+      interactive: false,
+      style: {color: "#8c4a27", weight: 1.4, dashArray: "5 4", opacity: 0.75},
     }).addTo(map);
     if (center) {
       map.setView(center, 11);
@@ -168,18 +181,24 @@ export default function CitizenMap({cities, selected, onSelect, overview = false
         .on("tileload", () => setTileError(false))
         .addTo(map);
     }
-    const boundary = L.geoJSON(pakistanBoundary, {
-      interactive: false, attribution: "Natural Earth",
-      style: {
-        color: "#0f4c3f",
-        weight: 1.5,
-        fillColor: "#1f6d5c",
-        fillOpacity: tileUrl ? 0.14 : 0.24,
+    const boundary = L.geoJSON(pakistanAdminBoundaries, {
+      interactive: false,
+      attribution: PAKISTAN_BOUNDARY_ATTRIBUTION,
+      style: feature => {
+        const administered = (feature?.properties as AdminUnitProperties | undefined)?.status === "administered";
+        return administered
+          ? {color: "#0f4c3f", weight: 1.3, dashArray: "4 3", fillColor: "#2b7a68", fillOpacity: tileUrl ? 0.12 : 0.25}
+          : {color: "#0f4c3f", weight: 1.25, fillColor: "#1f6d5c", fillOpacity: tileUrl ? 0.1 : 0.22};
       },
+    });
+    const disputed = L.geoJSON(pakistanDisputedLines, {
+      interactive: false,
+      style: {color: "#8c4a27", weight: 1.9, dashArray: "6 4", opacity: 0.9},
     });
     const fit = () => map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
     fit();
     boundary.addTo(map);
+    disputed.addTo(map);
     const rendered = new Map<number, L.CircleMarker>();
     for (const item of cities) {
       const {city, freshness} = item;

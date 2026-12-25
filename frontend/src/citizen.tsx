@@ -134,6 +134,8 @@ function MonitoringMap({cities, selected, navigate}: {
     <details><summary>AQI map legend</summary><ul className="citizen-series-key">
       {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
       <li>Dashed outline · Estimate or last measurement</li><li>Hollow marker · No reading</li>
+      <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #0f4c3f", borderRadius: 0}} />Administered territory boundary (AJK &amp; Gilgit-Baltistan)</li>
+      <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #8c4a27", borderRadius: 0}} />Disputed boundary / Line of Control</li>
     </ul></details>
     {selected && <p><a href={href("/monitor", selected)}
       onClick={event => navigateLink(event, () => navigate("/monitor", selected))}>View selected city’s air quality</a></p>}
