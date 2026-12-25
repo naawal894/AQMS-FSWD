@@ -194,13 +194,13 @@ function markerAccessibleTitle(item: Snapshot) {
 function computeFullBadgeIds(cities: Snapshot[], selected: number | undefined, zoom: number) {
   const full = new Set<number>();
   if (selected !== undefined) full.add(selected);
-  if (zoom >= 8.5) {
+  if (zoom >= 10.5) {
     for (const item of cities) {
       if (item.city.latitude !== null && item.city.longitude !== null) full.add(item.city.id);
     }
     return full;
   }
-  const cellSize = zoom < 6.2 ? 1.05 : zoom < 7.2 ? 0.55 : 0.25;
+  const cellSize = zoom < 6.2 ? 1.05 : zoom < 7.2 ? 0.55 : zoom < 8.5 ? 0.25 : 0.14;
   const occupied = new Set<string>();
   const ranked = cities
     .filter(({city}) => city.latitude !== null && city.longitude !== null)
@@ -292,7 +292,19 @@ export default function CitizenMap({
   useEffect(() => {
     if (!container.current || !hasLocations) return;
     setTileError(false);
-    const map = L.map(container.current, {scrollWheelZoom: false, zoomControl: !overview, zoomSnap: 0.25});
+    const map = L.map(container.current, {
+      scrollWheelZoom: !overview,
+      doubleClickZoom: true,
+      dragging: true,
+      touchZoom: true,
+      boxZoom: true,
+      zoomControl: !overview,
+      minZoom: 4,
+      maxZoom: 17,
+      zoomSnap: 0.25,
+      zoomDelta: 0.75,
+      wheelPxPerZoomLevel: 80,
+    });
     if (tileUrl && attribution) {
       L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
         .on("tileerror", () => setTileError(true))
@@ -439,6 +451,7 @@ export default function CitizenMap({
     const map = mapRef.current;
     const boundary = boundaryRef.current;
     if (!map || !boundary || resetSignal <= 0) return;
+    lastFlownIdRef.current = undefined;
     map.stop();
     if (prefersReducedMotion()) {
       map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});

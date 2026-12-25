@@ -193,8 +193,10 @@
   background-color: #eae6d9;
 }
 .citizen-map-canvas.coverage-map { height: 100%; min-height: 300px; }
-.citizen-map-canvas.pakistan-map { height: 460px; border-radius: 14px; background-color: #eae6d9; }
+.citizen-map-canvas.pakistan-map { height: 520px; border-radius: 14px; background-color: #eae6d9; }
 .citizen-map-canvas.pakistan-map.is-expanded { height: min(78vh, 760px); }
+.citizen-map-panel { display: grid; gap: 14px; }
+.citizen-map-panel .citizen-section-heading { margin-bottom: 0; }
 .map-summary { margin: 0; font-size: .85rem; color: var(--color-muted); font-family: var(--font-metadata); font-variant-numeric: tabular-nums; }
 .map-toolbar {
   display: flex;
