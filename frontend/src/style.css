@@ -1,28 +1,73 @@
 :root {
-  font: 16px/1.5 "Source Sans 3", system-ui, sans-serif;
-  color: #182336;
-  background: #f5f4f0;
+  --color-paper: #faf9f2;
+  --color-surface: #fff;
+  --color-ink: #083e32;
+  --color-muted: #53685f;
+  --color-rule: #cdd5c9;
+  --color-accent: #f26637;
+  --color-sage: #e8eee4;
+  --color-jade: #166052;
+  --color-focus: #1458af;
+  --control-target: 44px;
+  --control-radius: 6px;
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-editorial: Georgia, "Times New Roman", serif;
+  --font-metadata: Consolas, "Liberation Mono", monospace;
+  font: 16px/1.5 var(--font-ui);
+  color: var(--color-ink);
+  background: var(--color-paper);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+h1, h2, h3 { font-family: var(--font-editorial); }
+time { font-family: var(--font-metadata); font-variant-numeric: tabular-nums; }
 button, input, select, textarea { font: inherit; }
-button { cursor: pointer; }
-button:disabled { opacity: .65; cursor: not-allowed; }
+:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.citizen-shell button, .citizen-shell .citizen-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-target);
+  padding: 7px 13px;
+  border: 1px solid var(--color-ink);
+  border-radius: var(--control-radius);
+  background: var(--color-ink);
+  color: var(--color-surface);
+  font-size: .94rem;
+  font-weight: 650;
+  text-decoration: none;
+  cursor: pointer;
+}
+.citizen-shell button:where(:enabled:hover), .citizen-shell .citizen-button:where(:hover) {
+  background: var(--color-jade);
+}
+.citizen-shell button.secondary, .citizen-shell .citizen-secondary {
+  background: var(--color-surface);
+  color: var(--color-ink);
+}
+.citizen-shell button.secondary:where(:enabled:hover), .citizen-shell .citizen-secondary:where(:hover) {
+  background: var(--color-sage);
+}
+.citizen-shell button:disabled {
+  opacity: .65;
+  cursor: not-allowed;
+}
 input:not([type=checkbox]):not([type=radio]), select, textarea {
   width: 100%;
   padding: .55rem .65rem;
   margin-top: .3rem;
+  min-height: var(--control-target);
+  border: 1px solid var(--color-muted);
+  border-radius: var(--control-radius);
+  background: var(--color-surface);
+  color: var(--color-ink);
 }
 textarea { min-height: 5rem; resize: vertical; }
 p { margin: .55em 0; }
-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: .75rem;
-  background: white;
-  border-bottom: 1px solid #d4d9df;
-}
 form { display: grid; gap: 1rem; }
 dl { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0; }
 dt { font-size: .85rem; }

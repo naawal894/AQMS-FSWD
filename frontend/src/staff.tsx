@@ -2,7 +2,12 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, freshnessLabel, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+
+import { CityDetailDrawer } from "./city-detail-drawer";
+import { CityDirectory } from "./city-directory";
+import { PortalHeader } from "./portal-header";
+import { CityCards } from "./coverage";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
 const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));
@@ -58,6 +63,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   regional_officer: [
     ["/region/incidents", "Incident inbox"],
     ["/region", "Region overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/region/advisories", "Advisories"],
@@ -66,6 +72,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   ],
   provincial_admin: [
     ["/province", "Province overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/province/incidents", "Incident summary"],
@@ -75,6 +82,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   super_admin: [
     ["/admin/requisitions", "Review requisitions"],
     ["/admin", "National overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/admin/incidents", "Incident summary"],
@@ -92,7 +100,7 @@ export function defaultLandingForRole(role: string): string {
 }
 
 export function isRouteAllowedForRole(role: string, pathname: string): boolean {
-  if (pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
+  if (pathname === "/catalogue" || pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
   if (role === "citizen") {
     return ["/monitor", "/favorites", "/alerts", "/reports", "/feedback"].includes(pathname);
   }
@@ -250,7 +258,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
             </tr>
           </thead>
           <tbody>
-            {items.map(item => <tr key={item.id} style={item.id === selected?.id ? {background: "#eceef1"} : undefined}>
+            {items.map(item => <tr key={item.id} className={item.id === selected?.id ? "is-selected" : undefined}>
               <td>#{item.id}</td>
               <td>{cityName(item.city_id)}</td>
               <td>{timestamp(item.created_at)}</td>
@@ -277,7 +285,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
             <div><dt className="citizen-note">Reported coordinates</dt><dd>{selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}</dd></div>
           )}
         </dl>
-        <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+        <p className="staff-note-box">
           {selected.description}
         </p>
         <div style={{marginTop: 16}}>
@@ -323,6 +331,7 @@ function RegionalAdvisories({api, cities, revision}: {
   }, [cities, cityId]);
 
   const current = cities.find(c => c.city.id === cityId);
+  const waqi = current?.observation?.source === "WAQI" ? current.observation : undefined;
 
   async function generate(event: FormEvent) {
     event.preventDefault();
@@ -358,10 +367,8 @@ function RegionalAdvisories({api, cities, revision}: {
               {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
             </select>
           </label>
-          {current && <p className="citizen-note">
-            Latest status: {current.observation
-              ? `AQI ${current.observation.aqi} (${freshnessLabel(current)}, observed ${timestamp(current.observation.recorded_at)} via ${current.observation.source})`
-              : "No verified station reading available"}
+          {waqi && <p className="citizen-note">
+            WAQI station · AQI {Math.round(waqi.aqi)} · {timestamp(waqi.recorded_at)}
           </p>}
           <button disabled={busy || !cityId}>{busy ? "Generating…" : "Generate draft"}</button>
         </form>
@@ -555,7 +562,7 @@ function RequisitionsSection({api, role, regions, revision}: {
               </tr>
             </thead>
             <tbody>
-              {items.map(req => <tr key={req.id} style={req.id === selected?.id ? {background: "#eceef1"} : undefined}>
+              {items.map(req => <tr key={req.id} className={req.id === selected?.id ? "is-selected" : undefined}>
                 <td>#{req.id}</td>
                 <td>{regionName(req.region_id)}</td>
                 <td>{req.resource_type}</td>
@@ -587,17 +594,17 @@ function RequisitionsSection({api, role, regions, revision}: {
             {selected.reviewed_at && <div><dt className="citizen-note">Decided</dt><dd>{timestamp(selected.reviewed_at)}{selected.reviewed_by ? ` (Reviewer #${selected.reviewed_by})` : ""}</dd></div>}
           </dl>
           <p className="citizen-note">Justification</p>
-          <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+          <p className="staff-note-box">
             {selected.justification}
           </p>
           {selected.admin_remark && <>
             <p className="citizen-note" style={{marginTop: 10}}>Decision remarks</p>
-            <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#eef6f1", border: "1px solid #d4d9df", borderRadius: 4}}>
+            <p className="staff-remark-box">
               {selected.admin_remark}
             </p>
           </>}
           {role === "super_admin" && selected.status === "pending" && (
-            <form onSubmit={e => void submitDecision(e, selected.id)} style={{marginTop: 16, borderTop: "1px solid #d4d9df", paddingTop: 14}}>
+            <form onSubmit={e => void submitDecision(e, selected.id)} className="staff-divider-form">
               <h3>Record one-time decision</h3>
               <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
                 <label>
@@ -792,7 +799,7 @@ function SuperAdminAccounts({api, regions, provinces, revision}: {
             </tr>
           </thead>
           <tbody>
-            {users.map(u => <tr key={u.id} style={selectedUser?.id === u.id ? {background: "#eceef1"} : undefined}>
+            {users.map(u => <tr key={u.id} className={selectedUser?.id === u.id ? "is-selected" : undefined}>
               <td><strong>{u.name}</strong><br /><span className="citizen-note">{u.email}</span></td>
               <td>{ROLE_LABELS[u.role] ?? u.role}</td>
               <td>{scopeText(u)}</td>
@@ -921,10 +928,11 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
     syncQueryParam("city", selectedCityId ? String(selectedCityId) : null);
   }, [selectedCityId]);
 
-  const recentCount = cities.filter(c => c.observation && c.freshness === "recent").length;
-  const cachedCount = cities.filter(c => c.observation && c.freshness === "cached").length;
-  const unavailableCount = cities.filter(c => !c.observation).length;
-  const selectedCity = filteredCities.find(c => c.city.id === selectedCityId)?.city;
+  const recentCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "recent").length;
+  const cachedCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "cached").length;
+  const estimatedCount = cities.filter(c => c.display_kind === "estimate").length;
+  const selectedSnapshot = filteredCities.find(c => c.city.id === selectedCityId);
+  const selectedCity = selectedSnapshot?.city;
 
   const scopeTitle = profile.role === "super_admin"
     ? "National supported coverage (Pakistan)"
@@ -942,17 +950,17 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
       <section className="citizen-panel">
         <p className="citizen-note">Recent observations</p>
         <p className="civic-metric-value">{recentCount}</p>
-        <p className="citizen-note">Verified poll within 30 min & reading ≤ 3h</p>
+        <p className="citizen-note">Recent monitor-based readings</p>
       </section>
       <section className="citizen-panel">
         <p className="citizen-note">Cached observations</p>
         <p className="civic-metric-value">{cachedCount}</p>
-        <p className="citizen-note">Last reported WAQI reading retained</p>
+        <p className="citizen-note">Last reported measured readings</p>
       </section>
       <section className="citizen-panel">
-        <p className="citizen-note">No reading available</p>
-        <p className="civic-metric-value">{unavailableCount}</p>
-        <p className="citizen-note">Station unconfigured or no verified data yet</p>
+        <p className="citizen-note">Model estimates</p>
+        <p className="civic-metric-value">{estimatedCount}</p>
+        <p className="citizen-note">Current CAMS values where measurements are missing</p>
       </section>
     </div>
 
@@ -978,25 +986,26 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
                 <th scope="col">Region</th>
                 <th scope="col" className="num">AQI</th>
                 <th scope="col">Freshness</th>
-                <th scope="col">Observed (PKT)</th>
+                <th scope="col">Data time (PKT)</th>
               </tr>
             </thead>
             <tbody>
               {filteredCities.map(item => {
-                const band = item.observation ? aqiBand(item.observation.aqi) : undefined;
-                return <tr key={item.city.id} style={item.city.id === selectedCityId ? {background: "#eceef1"} : undefined}>
+                const reading = displayedReading(item);
+                const band = reading ? aqiBand(reading.aqi) : undefined;
+                return <tr key={item.city.id} className={item.city.id === selectedCityId ? "is-selected" : undefined}>
                   <td>
-                    <button type="button" className="secondary" style={{minHeight: 34, padding: "4px 10px"}}
+                    <button type="button" className="secondary civic-city-button"
                       onClick={() => setSelectedCityId(item.city.id)}>
                       {item.city.name}
                     </button>
                   </td>
                   <td>{regions.find(r => r.id === item.city.region_id)?.name ?? `Region #${item.city.region_id}`}</td>
                   <td className="num">
-                    {item.observation ? <strong style={{color: band?.color}}>{item.observation.aqi} ({band?.label})</strong> : "—"}
+                    {reading ? <strong style={{color: band?.color}}>{reading.aqi} ({band?.label})</strong> : "—"}
                   </td>
                   <td>{freshnessLabel(item)}</td>
-                  <td>{item.observation ? timestamp(item.observation.recorded_at) : "No reading"}</td>
+                  <td>{reading ? <>{timestamp(reading.recorded_at)}<br />{sourceLabel(reading.source)}</> : "No reading"}</td>
                 </tr>;
               })}
             </tbody>
@@ -1018,17 +1027,198 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
       </section>
     </div>
 
+    <CityCards cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
     {selectedCity && (
       <div className="civic-split-grid">
         <Suspense fallback={<p role="status">Loading history…</p>}>
-          <CityHistory city={selectedCity} api={api} revision={revision} />
+          <CityHistory city={selectedCity} api={api} revision={revision} key={selectedCity.id}
+            initialSeries={selectedSnapshot?.display_kind === "estimate" ? "estimated" :
+              selectedSnapshot?.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} />
         </Suspense>
         <Suspense fallback={<p role="status">Loading forecast…</p>}>
-          <CityForecast city={selectedCity} api={api} revision={revision} />
+          <CityForecast
+            city={selectedCity}
+            api={api}
+            revision={revision}
+            headlineSource={selectedSnapshot && displayedReading(selectedSnapshot) ? sourceLabel(displayedReading(selectedSnapshot)!.source) : undefined}
+          />
         </Suspense>
       </div>
     )}
   </div>;
+}
+
+function StaffMapSection({
+  cities,
+  regions,
+  provinces,
+  scopeBadge,
+  overviewPath,
+  selectedCityId,
+  onSelectCity,
+  api,
+  revision,
+  navigate,
+}: {
+  cities: Snapshot[];
+  regions: Region[];
+  provinces: Province[];
+  scopeBadge: string;
+  overviewPath: string;
+  selectedCityId?: number;
+  onSelectCity: (id: number | undefined) => void;
+  api: RequestApi;
+  revision: number;
+  navigate: (path: string) => void;
+}) {
+  const [provinceFilter, setProvinceFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "measured" | "estimate">("all");
+  const [resetSignal, setResetSignal] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+
+  const regionProvince = useMemo(() => new Map(regions.map(r => [r.id, r.province_id])), [regions]);
+  const scopedProvinces = useMemo(() => {
+    const ids = new Set(cities.map(c => regionProvince.get(c.city.region_id)).filter((v): v is number => v !== undefined));
+    return provinces.filter(p => ids.has(p.id)).sort((a, b) => a.name.localeCompare(b.name));
+  }, [cities, provinces, regionProvince]);
+
+  const visibleCities = useMemo(() => cities.filter(item => {
+    if (provinceFilter && String(regionProvince.get(item.city.region_id) ?? "") !== provinceFilter) return false;
+    if (sourceFilter === "measured") return item.display_kind !== "estimate" && Boolean(item.observation);
+    if (sourceFilter === "estimate") return item.display_kind === "estimate";
+    return true;
+  }), [cities, provinceFilter, sourceFilter, regionProvince]);
+
+  const measuredCount = visibleCities.filter(item => item.display_kind !== "estimate" && Boolean(item.observation)).length;
+  const estimateCount = visibleCities.filter(item => item.display_kind === "estimate").length;
+  const selectedProvince = scopedProvinces.find(p => String(p.id) === provinceFilter);
+  const selectedSnapshot = cities.find(item => item.city.id === selectedCityId);
+  const selectedRegion = regions.find(r => r.id === selectedSnapshot?.city.region_id);
+  const selectedProvinceName = provinces.find(p => p.id === selectedRegion?.province_id)?.name;
+
+  useEffect(() => {
+    if (!expanded || selectedSnapshot) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, selectedSnapshot]);
+
+  function handleReset() {
+    setProvinceFilter("");
+    setSourceFilter("all");
+    setResetSignal(value => value + 1);
+  }
+
+  return <section className="citizen-panel citizen-map-panel">
+    <div className="citizen-section-heading">
+      <h2>Monitored cities ({scopeBadge})</h2>
+      <p className="map-summary" role="status">
+        Showing {visibleCities.length} {visibleCities.length === 1 ? "city" : "cities"} · {measuredCount} measured · {estimateCount} {estimateCount === 1 ? "estimate" : "estimates"}
+      </p>
+    </div>
+    <div className="map-toolbar" role="search" aria-label="Staff map filters">
+      <div className="map-filter-field">
+        <label htmlFor="staff-map-city-jump">City</label>
+        <select
+          id="staff-map-city-jump"
+          value={selectedCityId ? String(selectedCityId) : ""}
+          onChange={event => {
+            const id = Number(event.target.value);
+            onSelectCity(Number.isSafeInteger(id) && id > 0 ? id : undefined);
+          }}
+        >
+          <option value="">All scoped cities</option>
+          {cities.slice().sort((a, b) => a.city.name.localeCompare(b.city.name)).map(item => (
+            <option key={item.city.id} value={String(item.city.id)}>{item.city.name}</option>
+          ))}
+        </select>
+      </div>
+      {scopedProvinces.length > 1 && (
+        <div className="map-filter-field">
+          <label htmlFor="staff-map-province-filter">Province or territory</label>
+          <select
+            id="staff-map-province-filter"
+            value={provinceFilter}
+            onChange={event => {
+              setProvinceFilter(event.target.value);
+              if (!event.target.value) setResetSignal(value => value + 1);
+            }}
+          >
+            <option value="">All authorized areas</option>
+            {scopedProvinces.map(p => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+          </select>
+        </div>
+      )}
+      <div className="map-filter-field">
+        <label htmlFor="staff-map-source-filter">Data source</label>
+        <select
+          id="staff-map-source-filter"
+          value={sourceFilter}
+          onChange={event => setSourceFilter(event.target.value as "all" | "measured" | "estimate")}
+        >
+          <option value="all">All sources</option>
+          <option value="measured">Measured stations</option>
+          <option value="estimate">Model estimates</option>
+        </select>
+      </div>
+      <div className="map-toolbar-actions">
+        <button type="button" className="secondary" onClick={handleReset}>Reset view</button>
+        <button type="button" className="secondary" aria-pressed={expanded} onClick={() => setExpanded(v => !v)}>
+          {expanded ? "Collapse map" : "Expand map"}
+        </button>
+      </div>
+    </div>
+    <div className={selectedSnapshot ? "map-workspace has-drawer" : "map-workspace"}>
+      <div className="map-canvas-wrap">
+        <Suspense fallback={<p role="status">Loading city map…</p>}>
+          <CitizenMap
+            cities={visibleCities}
+            selected={selectedCityId}
+            onSelect={onSelectCity}
+            focusProvince={selectedProvince?.name ?? null}
+            resetSignal={resetSignal}
+            expanded={expanded}
+            suppressPopup
+          />
+        </Suspense>
+      </div>
+      {selectedSnapshot && (
+        <CityDetailDrawer
+          snapshot={selectedSnapshot}
+          region={selectedRegion?.name}
+          province={selectedProvinceName}
+          api={api}
+          revision={revision}
+          onClose={() => onSelectCity(undefined)}
+          customActions={[
+            {
+              label: "Inspect in overview",
+              href: `${overviewPath}?city=${selectedSnapshot.city.id}`,
+              onClick: () => navigate(`${overviewPath}?city=${selectedSnapshot.city.id}`),
+            },
+            {
+              label: "Compare",
+              href: `/compare?city=${selectedSnapshot.city.id}`,
+              onClick: () => navigate(`/compare?city=${selectedSnapshot.city.id}`),
+            },
+          ]}
+        />
+      )}
+    </div>
+    <details style={{marginTop: 10}}>
+      <summary>AQI map legend</summary>
+      <ul className="citizen-series-key">
+        {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
+        <li>Dashed outline · Estimate or last measurement</li>
+        <li>Hollow marker · No reading</li>
+        <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #0f4c3f", borderRadius: 0}} />Administered territory boundary (AJK &amp; Gilgit-Baltistan)</li>
+        <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #8c4a27", borderRadius: 0}} />Disputed boundary / Line of Control</li>
+      </ul>
+    </details>
+    <CityCards cities={visibleCities} selected={selectedCityId} onSelect={onSelectCity} />
+  </section>;
 }
 
 export function StaffPortal({token, profile, onSignOut, renderProfile}: {
@@ -1040,6 +1230,9 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
   const navItems = NAV_BY_ROLE[profile.role] ?? NAV_BY_ROLE.regional_officer;
   const landing = defaultLandingForRole(profile.role);
   const landingPathname = landing.split("?")[0];
+  const directoryCity = Number(new URLSearchParams(window.location.search).get("city")) || undefined;
+  const [mapCity, setMapCity] = useState<number | undefined>(directoryCity);
+  const overview = profile.role === "regional_officer" ? "/region" : profile.role === "provincial_admin" ? "/province" : "/admin";
   const [pathname, setPathname] = useState(() =>
     window.location.pathname === "/" ? landingPathname : window.location.pathname
   );
@@ -1099,8 +1292,8 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     return roleText;
   }, [profile.role, regions.data, provinces.data]);
 
-  const navList = <ul>
-    {navItems.map(([path, label]) => {
+  const isMonitoringPath = (path: string) => ["/region", "/province", "/admin", "/catalogue", "/map", "/compare"].includes(path);
+  const renderNavigation = (items: typeof navItems) => items.map(([path, label]) => {
       const targetHref = path === landingPathname ? landing : path;
       return (
         <li key={path}>
@@ -1110,8 +1303,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
           </a>
         </li>
       );
-    })}
-  </ul>;
+    });
 
   const cities = catalogue.data ?? [];
   const regionList = regions.data ?? [];
@@ -1119,30 +1311,15 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
 
   return <div className="citizen-shell">
     <a className="citizen-skip" href="#staff-main">Skip to content</a>
-    <header className="citizen-topbar">
-      <div className="civic-inline-actions">
-        <a href={landing} className="citizen-brand" onClick={e => navClick(e, () => navigate(landing))}>AQMS</a>
-        <span className="civic-role-badge">{scopeBadge}</span>
-      </div>
-      <div className="citizen-session">
-        <span>{profile.name}</span>
-        <button className="secondary" onClick={onSignOut}>Sign out</button>
-        <button className="secondary citizen-menu-button" id="staff-menu-button" aria-expanded={menuOpen}
-          aria-controls="staff-mobile-nav" onClick={() => setMenuOpen(v => !v)}>Menu</button>
-      </div>
-    </header>
-    <nav id="staff-mobile-nav" className="citizen-mobile-nav" aria-label="Portal navigation" hidden={!menuOpen}
-      onKeyDown={e => { if (e.key === "Escape") { setMenuOpen(false); document.getElementById("staff-menu-button")?.focus(); } }}>
-      {navList}
-    </nav>
+    <PortalHeader homeHref={landing} onHome={event => navClick(event, () => navigate(landing))}
+      accountName={profile.name} onSignOut={onSignOut} navigationLabel="Portal navigation"
+      menuOpen={menuOpen} onMenuChange={setMenuOpen} scope={scopeBadge}
+      primaryNav={renderNavigation(navItems.filter(([path]) => isMonitoringPath(path)))}
+      secondaryNav={renderNavigation(navItems.filter(([path]) => !isMonitoringPath(path)))} />
     <div className="citizen-layout">
-      <nav className="citizen-sidebar" aria-label="Portal navigation">{navList}</nav>
-      <main className="citizen-main" id="staff-main">
+      <main className="citizen-main" id="staff-main" tabIndex={-1}>
         <div className="citizen-page-heading">
-          <div>
-            <p className="civic-role-badge">{scopeBadge}</p>
-            <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
-          </div>
+          <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
           <button type="button" className="secondary" disabled={catalogue.loading} onClick={() => setRevision(v => v + 1)}>
             Refresh data
           </button>
@@ -1174,25 +1351,25 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
               <OverviewMonitoring api={api} cities={cities} regions={regionList} provinces={provinceList}
                 profile={profile} revision={revision} navigate={navigate} />
             )}
+            {pathname === "/catalogue" && catalogue.data && <CityDirectory
+              api={api} cities={cities} regions={regionList} provinces={provinceList} detailPath={overview} revision={revision} />}
             {pathname === "/map" && (
-              <section className="citizen-panel">
-                <h2>Monitored cities ({scopeBadge})</h2>
-                <Suspense fallback={<p role="status">Loading city map…</p>}>
-                  <CitizenMap cities={cities} onSelect={() => undefined} />
-                </Suspense>
-                <details style={{marginTop: 10}}>
-                  <summary>AQI map legend</summary>
-                  <ul className="citizen-series-key">
-                    {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
-                    <li>Dashed outline · Last reported</li>
-                    <li>Hollow marker · No reading</li>
-                  </ul>
-                </details>
-              </section>
+              <StaffMapSection
+                cities={cities}
+                regions={regionList}
+                provinces={provinceList}
+                scopeBadge={scopeBadge}
+                overviewPath={overview}
+                selectedCityId={mapCity}
+                onSelectCity={setMapCity}
+                api={api}
+                revision={revision}
+                navigate={navigate}
+              />
             )}
             {pathname === "/compare" && (
               <Suspense fallback={<p role="status">Loading comparison…</p>}>
-                <CityComparison api={api} cityOptions={cities.map(c => c.city)} regions={regionList} />
+                <CityComparison api={api} cityOptions={cities.map(c => c.city)} regions={regionList} initialCityId={directoryCity} />
               </Suspense>
             )}
             {pathname === "/region/incidents" && <RegionalIncidentInbox api={api} cities={cities} revision={revision} />}

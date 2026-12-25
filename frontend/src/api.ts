@@ -29,6 +29,7 @@ export type Observation = {
   pm10: number | null;
   no2: number | null;
   co: number | null;
+  station_id?: string | null;
 };
 
 export type Snapshot = {
@@ -37,6 +38,8 @@ export type Snapshot = {
   freshness: string;
   provider_status: string | null;
   station_configured?: boolean;
+  estimate?: Observation | null;
+  display_kind?: "station" | "estimate" | "unavailable";
 };
 
 export function epoch(value: string) {

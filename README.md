@@ -2,7 +2,14 @@
 
 This repository continues the team's work from [warda-git/AQMS-FSWD](https://github.com/warda-git/AQMS-FSWD). The original repository contains the earlier commit history.
 
-Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 10 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI ingestion/alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md) and [WAQI and SMTP staging checks](docs/integration-checks.md) for setup and release commands.
+Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 10 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
+
+## Capstone Upgrade Highlights
+
+- **101 verified cities** across Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad Capital Territory, Azad Jammu & Kashmir, and Gilgit-Baltistan (reconciled from 109 entries with preserved IDs, aliases, and 7 pending localities documented in `docs/city-catalogue.md`).
+- **Terrain map & drawer:** Default Esri World Shaded Relief basemap (`VITE_TILE_URL=off` offline fallback), bundled public-domain `PAK-ADM1` and northern disputed boundary GeoJSON (`docs/map-geography.md`), zoom-dependent numeric AQI badges, reduced-motion `flyTo`, scoped filters, and responsive `CityDetailDrawer`.
+- **City analytics & comparison:** Pure TypeScript history/comparison/forecast/anomaly engine (`frontend/src/analytics/statistics.ts`, tested via `node --test scripts/test_analytics_statistics.mjs`), 30-day (`720h`) window, gap-preserving charts, source-honest pollutant trends (WAQI sub-indices vs Hawanama PM2.5 µg/m³ vs CAMS AQI), intersecting-bucket multi-city comparison, and persistence-benchmarked forecast evaluation.
+- **Role-scoped staff portals:** Consistent editorial design tokens, CAMS estimate visibility, and role-safe map drawers across Citizen, Regional Officer, Provincial Admin, and Super Admin.
 
 ## Project Overview
 
@@ -236,6 +243,41 @@ A repeated import skipped all 1,916 duplicate records.
 **Note:** This is third-party historical data, not a verified live WAQI data feed.
 
 ## WAQI Observation Storage
+
+### Pakistan city coverage
+
+The AQMS worker downloads the public [PAQI Hawanama city feed](https://hawanama-dashboard.web.app/about/)
+and [Open-Meteo CAMS estimates](https://open-meteo.com/en/docs/air-quality-api). Neither source
+requires a key for this non-commercial setup. The optional WAQI token and verified station mappings
+continue to enable direct station readings and WAQI-based alerts, advisories and AQMS forecasts.
+
+Apply the existing migrations and seed the eight cities before starting the worker.
+
+```powershell
+npm run migrate
+npm run seed
+npm run dev:all
+```
+
+Use the project virtual environment for these commands. To check each new provider from the same
+machine or container as the worker, run `python -m app.ingest_hawanama` and
+`python -m app.ingest_estimates`. The Hawanama command reports a partial result when a city does
+not have a recent measured value. Mansehra uses its own coordinates for CAMS when the feed has
+no Mansehra city record. Hawanama lists nearby Baffa separately.
+
+- `GET /api/v1/cities` returns `observation`, `estimate` and `display_kind`. Recent measured
+  readings take precedence. After three hours an available current CAMS estimate takes precedence
+  over the older measurement. If both feeds fail, the most recent measurement remains labeled
+  **Last measured**. Cities without a usable value show **No reading available**.
+- `GET /api/v1/cities/{city_id}/history` keeps source series separate. Use `series=observed` for
+  the original WAQI station contract, `series=hawanama` for PAQI city averages, and `series=estimated`
+  for CAMS. PAQI PM2.5 is a concentration in µg/m³. WAQI pollutant fields are AQI sub-indices.
+- Both background polls are enabled by default. Set `AQMS_HAWANAMA=false` or
+  `AQMS_MODEL_ESTIMATES=false` to stop future polling for that source. No schema migration is
+  needed for these source types.
+- Hawanama readings are credited to the Pakistan Air Quality Initiative under CC BY 4.0.
+  Model data is credited to Open-Meteo and Copernicus CAMS. The Pakistan outline is bundled
+  from Natural Earth and is visible without a tile provider.
 
 The WAQI storage module is implemented in:
 

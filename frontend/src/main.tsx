@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError, request, timestamp } from "./api";
@@ -7,6 +7,7 @@ import { CitizenDashboard } from "./citizen";
 import type { CitizenNavigate } from "./citizen";
 import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
 import type { IncidentRecord } from "./staff";
+import { AuthLayout } from "./auth-layout";
 import "./style.css";
 import "./citizen.css";
 
@@ -56,6 +57,11 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
   const [codeRequested, setCodeRequested] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const resetCode = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (codeRequested) resetCode.current?.focus();
+  }, [codeRequested]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,38 +97,41 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
     }
   }
 
-  return <div className="citizen-shell civic-auth-shell">
-    <main className="civic-auth-card">
-      <div className="citizen-brand">AQMS</div>
-      <h1>{codeRequested ? "Reset password" : "Forgot password"}</h1>
-      {codeRequested
-        ? <p role="status">If this email belongs to a verified AQMS account, a reset code was requested. Check your inbox and spam folder.</p>
-        : <p>Enter the verified email address for your AQMS account. Super Admin password resets go through the deployment operator.</p>}
-      {error && <p className="civic-alert-error" role="alert">{error}</p>}
-      <form onSubmit={event => void submit(event)}>
-        <label>Email address
-          <input type="email" value={email} onChange={event => setEmail(event.target.value)}
-            readOnly={codeRequested} autoComplete="email" required maxLength={200} />
+  return <AuthLayout title={codeRequested ? "Reset password" : "Forgot password"}
+    description={codeRequested ? undefined : "Enter the verified email address for your AQMS account. Super Admin password resets go through the deployment operator."}>
+    {codeRequested && <p className="civic-alert-ok" role="status">
+      If this email belongs to a verified AQMS account, a reset code was requested. Check your inbox and spam folder.
+    </p>}
+    {error && <p className="civic-alert-error" role="alert">{error}</p>}
+    <form onSubmit={event => void submit(event)}>
+      <label>Email address
+        <input type="email" value={email} onChange={event => setEmail(event.target.value)}
+          readOnly={codeRequested} autoComplete="email" required maxLength={200} />
+      </label>
+      {codeRequested && <>
+        <div>
+          <label htmlFor="recovery-code">Reset code</label>
+          <input id="recovery-code" name="code" ref={resetCode} autoComplete="one-time-code"
+            autoCapitalize="none" spellCheck={false} required minLength={32} maxLength={32}
+            aria-describedby="recovery-code-help" />
+          <p id="recovery-code-help" className="auth-field-help">Enter the 32-character code from your email.</p>
+        </div>
+        <div>
+          <label htmlFor="recovery-password">New password</label>
+          <input id="recovery-password" name="password" type="password" autoComplete="new-password"
+            required minLength={12} maxLength={128} aria-describedby="recovery-password-help" />
+          <p id="recovery-password-help" className="auth-field-help">Use 12 to 128 characters.</p>
+        </div>
+        <label>Confirm new password
+          <input name="confirm_password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
         </label>
-        {codeRequested && <>
-          <label>Reset code
-            <input name="code" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
-              required minLength={32} maxLength={32} />
-          </label>
-          <label>New password
-            <input name="password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
-          </label>
-          <label>Confirm new password
-            <input name="confirm_password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
-          </label>
-        </>}
-        <button disabled={busy}>{busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
-        {codeRequested && <button type="button" className="secondary" disabled={busy}
-          onClick={() => { setError(""); setCodeRequested(false); }}>Request another code</button>}
-      </form>
-      <p><a href="/sign-in" onClick={event => navClick(event, onBack)}>Back to sign in</a></p>
-    </main>
-  </div>;
+      </>}
+      <button className="auth-submit" disabled={busy}>{busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
+      {codeRequested && <button type="button" className="secondary auth-resend" disabled={busy}
+        onClick={() => { setError(""); setCodeRequested(false); }}>Request another code</button>}
+    </form>
+    <p className="auth-switch"><a href="/sign-in" onClick={event => navClick(event, onBack)}>Back to sign in</a></p>
+  </AuthLayout>;
 }
 
 function AuthView({signedIn}: {signedIn: (token: string) => void}) {
@@ -197,54 +206,51 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
   if (mode === "forgot-password") return <PasswordRecovery onBack={() => switchMode("sign-in")}
     onReset={address => { setEmail(address); switchMode("sign-in", "Password updated. Sign in with your new password."); }} />;
 
-  return <div className="citizen-shell civic-auth-shell">
-    <main className="civic-auth-card">
-      <div className="citizen-brand">AQMS</div>
-      <p className="citizen-note" style={{marginTop: 2}}>Air Quality & Smog Monitoring System · Pakistan</p>
-      <h1>{mode === "create-account" ? "Create citizen account" : "Sign in"}</h1>
-      {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
-      {error && <p className="civic-alert-error" role="alert">{error}</p>}
-      <form onSubmit={e => void submit(e)}>
-        {mode === "create-account" && (
-          <label>Full name (required)
-            <input name="name" value={name} onChange={e => setName(e.target.value)}
-              autoComplete="name" required minLength={1} maxLength={100} />
-          </label>
-        )}
-        <label>Email address (required)
-          <input name="email" type="email" value={email} onChange={e => setEmail(e.target.value)}
-            autoComplete="email" required maxLength={200} />
+  const registering = mode === "create-account";
+  return <AuthLayout title={registering ? "Create a citizen account" : "Sign in"}
+    description={registering ? "Save your cities and set air quality alerts." : "View local air quality, trends and alerts."}>
+    {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
+    {error && <p className="civic-alert-error" role="alert">{error}</p>}
+    <form onSubmit={e => void submit(e)}>
+      {registering && (
+        <label>Full name (required)
+          <input name="name" value={name} onChange={e => setName(e.target.value)}
+            autoComplete="name" required minLength={1} maxLength={100} />
         </label>
-        <div>
-          <label htmlFor="aqms-auth-password">Password (required)</label>
-          {mode === "create-account" && (
-            <p className="citizen-note" style={{margin: "2px 0 4px"}}>Use 12 to 128 characters. Public registration creates a Citizen account.</p>
-          )}
-          <div className="civic-password-row">
-            <input id="aqms-auth-password" name="password" type={showPassword ? "text" : "password"}
-              value={password} onChange={e => setPassword(e.target.value)}
-              required minLength={mode === "create-account" ? 12 : 1} maxLength={128}
-              autoComplete={mode === "create-account" ? "new-password" : "current-password"} />
-            <button type="button" className="secondary" onClick={() => setShowPassword(v => !v)}>
-              {showPassword ? "Hide" : "Show"}
-            </button>
-          </div>
-          {mode === "sign-in" && <p><a href="/forgot-password"
-            onClick={event => navClick(event, () => switchMode("forgot-password"))}>Forgot password?</a></p>}
+      )}
+      <label>Email address (required)
+        <input name="email" type="email" value={email} onChange={e => setEmail(e.target.value)}
+          autoComplete="email" required maxLength={200} />
+      </label>
+      <div>
+        <label htmlFor="aqms-auth-password">Password (required)</label>
+        <div className="civic-password-row">
+          <input id="aqms-auth-password" name="password" type={showPassword ? "text" : "password"}
+            value={password} onChange={e => setPassword(e.target.value)}
+            required minLength={registering ? 12 : 1} maxLength={128}
+            autoComplete={registering ? "new-password" : "current-password"}
+            aria-describedby={registering ? "registration-password-help" : undefined} />
+          <button type="button" className="secondary" aria-controls="aqms-auth-password"
+            onClick={() => setShowPassword(v => !v)}>
+            {showPassword ? "Hide" : "Show"}
+          </button>
         </div>
-        <button disabled={busy}>{busy ? "Working…" : mode === "create-account" ? "Create account" : "Sign in"}</button>
-      </form>
-      <p style={{marginTop: 16}}>
-        {mode === "create-account" ? <>
-          Already have an account?{" "}
-          <a href="/sign-in" onClick={e => navClick(e, () => switchMode("sign-in"))}>Sign in</a>
-        </> : <>
-          New citizen user?{" "}
-          <a href="/create-account" onClick={e => navClick(e, () => switchMode("create-account"))}>Create account</a>
-        </>}
-      </p>
-    </main>
-  </div>;
+        {registering && <p id="registration-password-help" className="auth-field-help">Use 12 to 128 characters.</p>}
+        {!registering && <p className="auth-forgot"><a href="/forgot-password"
+          onClick={event => navClick(event, () => switchMode("forgot-password"))}>Forgot password?</a></p>}
+      </div>
+      <button className="auth-submit" disabled={busy}>{busy ? "Working…" : registering ? "Create account" : "Sign in"}</button>
+    </form>
+    <p className="auth-switch">
+      {registering ? <>
+        Already have an account?{" "}
+        <a href="/sign-in" onClick={e => navClick(e, () => switchMode("sign-in"))}>Sign in</a>
+      </> : <>
+        New citizen user?{" "}
+        <a href="/create-account" onClick={e => navClick(e, () => switchMode("create-account"))}>Create account</a>
+      </>}
+    </p>
+  </AuthLayout>;
 }
 
 function ProfilePage({token, profile, regions, provinces, onUpdate}: {
@@ -421,7 +427,7 @@ function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
   return <div style={{display: "grid", gap: 20}}>
     <section className="citizen-panel">
       <p className="citizen-note" style={{margin: 0}}>
-        Notifications require a verified email address and a recent eligible station reading strictly greater than your saved AQI threshold (0–500).
+        Notifications require a verified email address and a recent WAQI station reading above your saved AQI threshold (0-500).
       </p>
       {!verified && (
         <p className="citizen-notice" style={{marginTop: 10}}>
@@ -847,19 +853,17 @@ function AuthenticatedPortal({token, onSignOut}: {token: string; onSignOut: () =
     return () => controller.abort();
   }, [token, attempt, onSignOut]);
 
-  if (error) return <div className="citizen-shell civic-auth-shell">
-    <main className="civic-auth-card">
-      <p className="civic-alert-error" role="alert">Couldn’t verify your account session.</p>
-      <div className="civic-inline-actions" style={{marginTop: 14}}>
-        <button onClick={() => setAttempt(value => value + 1)}>Try again</button>
-        <button className="secondary" onClick={onSignOut}>Sign out</button>
-      </div>
-    </main>
-  </div>;
+  if (error) return <AuthLayout title="Session unavailable">
+    <p className="civic-alert-error" role="alert">Couldn’t verify your account session.</p>
+    <div className="civic-inline-actions auth-session-actions">
+      <button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>
+      <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
+    </div>
+  </AuthLayout>;
 
-  if (!profile) return <div className="citizen-shell civic-auth-shell">
-    <main className="civic-auth-card"><p role="status">Verifying your account…</p></main>
-  </div>;
+  if (!profile) return <AuthLayout title="Account session">
+    <p className="auth-description" role="status">Verifying your account…</p>
+  </AuthLayout>;
 
   if (profile.role !== "citizen") {
     return <StaffPortal

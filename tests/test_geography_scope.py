@@ -54,13 +54,10 @@ def test_regional_officer(db):
     )
 
     cities = get_accessible_cities(db, user_id)
-    names = {city["name"] for city in cities}
+    expected = db.query(City).filter_by(region_id=region.id).all()
 
-    assert names == {"Rawalpindi", "Attock"}
-    assert all(
-        city["region_id"] == region.id
-        for city in cities
-    )
+    assert {city["id"] for city in cities} == {city.id for city in expected}
+    assert {"Rawalpindi", "Attock"} <= {city["name"] for city in cities}
 
 
 # Test 2: Provincial admin
@@ -77,22 +74,17 @@ def test_provincial_admin(db):
     )
 
     cities = get_accessible_cities(db, user_id)
-    names = {city["name"] for city in cities}
+    region_ids = [region.id for region in db.query(Region).filter_by(province_id=province.id)]
+    expected = db.query(City).filter(City.region_id.in_(region_ids)).all()
 
-    assert names == {
-        "Lahore",
-        "Rawalpindi",
-        "Attock",
-        "Faisalabad"
-    }
+    assert {city["id"] for city in cities} == {city.id for city in expected}
+    assert {"Lahore", "Rawalpindi", "Attock", "Faisalabad"} <= {city["name"] for city in cities}
 
 
 # Test 3: Citizen and Super Admin
 def test_public_and_admin_access(db):
 
-    all_names = {
-        city.name for city in db.query(City).all()
-    }
+    all_ids = {city.id for city in db.query(City)}
 
     for role in ["citizen", "super_admin"]:
 
@@ -102,12 +94,8 @@ def test_public_and_admin_access(db):
             db, user_id
         )
 
-        names = {
-            city["name"] for city in cities
-        }
-
-        assert names == all_names
-        assert len(cities) == 8
+        assert {city["id"] for city in cities} == all_ids
+        assert len(cities) == len(all_ids)
 
 
 # Test 4: Missing region assignment

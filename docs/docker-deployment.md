@@ -20,7 +20,7 @@ Keep environment values in a private host file outside Git.
 | `WAQI_API_TOKEN` | Worker-only provider credential, required once a verified station catalogue is configured. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP with STARTTLS. The API sends verification codes and the worker sends threshold alerts after verification. |
 | `AQMS_WORKER_INTERVAL_SECONDS` | Poll period in seconds, default 900. Use a period compatible with the WAQI account's quota. |
-| `VITE_TILE_URL`, `VITE_TILE_ATTRIBUTION` | Public build settings for an approved tile provider. Set them in GitHub repository variables for published Docker images. |
+| `VITE_TILE_URL`, `VITE_TILE_ATTRIBUTION` | Optional public build settings for Leaflet map tiles. Leave both blank to use the default Esri World Shaded Relief basemap, set both to override the provider, or set `VITE_TILE_URL=off` for local boundary-only fallback. Set them in GitHub repository variables to override CI Docker images. |
 
 For a new local database, run `docker compose up -d --build --wait`. Compose waits for PostgreSQL, applies migrations, seeds the geography catalogue (`python -m app.seed`), and runs the idempotent Super Admin & station seed (`python -m app.seed_admin --skip-if-unconfigured`), then starts the API, worker, and web app.
 
@@ -40,7 +40,7 @@ Use a separate empty test database on the installed PostgreSQL server. Reserve t
 2. Use a PostgreSQL password file or an equivalent local secret mechanism. Set `DATABASE_URL` to the local test database using the `postgresql+psycopg` driver. Set `AQMS_JWT_SECRET` in the server shell.
 3. Install `requirements.txt` into a virtual environment. Run `python -m alembic upgrade head`, `python -m app.seed`, and `python -m pytest -q` using the same test URL.
 4. Start the API with `uvicorn app.main:app`. Run `npm ci` and `npm run dev` inside `frontend/`. Vite proxies API requests to the local API.
-5. Run `python -m app.seed_local_accounts` against the loopback PostgreSQL database `aqms_integration_test` to provision one account per role. The command generates distinct passwords and writes them to the private user data folder it prints. It preserves existing accounts and credentials on a repeat run. Keep this file outside Git and use these accounts only on the local test instance.
+5. Run `python -m app.seed_local_accounts` against the loopback PostgreSQL database `aqms_integration_test` to provision one account per role. Choose a password at the hidden prompt. All four demo accounts use that password, and the command prints their emails. Run again with `--reset-passwords` to replace existing demo passwords and invalidate their old sessions. This also works with accounts created by the older random-password seeder.
 
 ## CI and delivery
 

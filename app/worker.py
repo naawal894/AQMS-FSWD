@@ -10,6 +10,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import SessionLocal
 from app.forecast_job import publish_forecasts
+from app.ingest_estimates import ingest_estimates
+from app.ingest_hawanama import ingest_hawanama
 from app.ingest_waqi import ingest
 from app.mail import deliver
 from app.models import AlertHistory, AlertRule, AQIReading, City, User
@@ -90,6 +92,16 @@ def main() -> None:
     if interval < 60:
         raise RuntimeError("AQMS_WORKER_INTERVAL_SECONDS must be at least 60")
     while True:
+        try:
+            ingest_hawanama()
+        except SQLAlchemyError:
+            logger.warning("PAQI Hawanama observation storage unavailable")
+        try:
+            failures = ingest_estimates()
+            if failures:
+                logger.warning("CAMS estimates unavailable for %s cities", failures)
+        except SQLAlchemyError:
+            logger.warning("Model estimate storage unavailable")
         try:
             failures = ingest()
             if failures:

@@ -33,6 +33,7 @@ jobs:
           python -m pytest -q \
             tests/test_admin_seed.py \
             tests/test_api_access.py \
+            tests/test_city_coverage.py \
             tests/test_aqms.py \
             tests/test_mail.py \
             tests/test_release_workers.py \

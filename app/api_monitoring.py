@@ -3,11 +3,13 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 
 from app.api_auth import CurrentUser, Database, require_role
+from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE
+from app.city_catalogue import CATALOGUE
 from app.geography_scope import accessible_city_query
-from app.models import AQIReading, City, FavoriteCity, Forecast, ForecastRun, User
+from app.models import AQIReading, City, FavoriteCity, Forecast, ForecastRun, Province, Region, User
 
 router = APIRouter(tags=["Monitoring"])
 
@@ -32,6 +34,7 @@ class Observation(BaseModel):
     pm10: float | None
     no2: float | None
     co: float | None
+    station_id: str | None = None
 
 
 class CitySnapshot(BaseModel):
@@ -40,6 +43,20 @@ class CitySnapshot(BaseModel):
     freshness: str
     provider_status: str | None
     station_configured: bool
+    estimate: Observation | None = None
+    display_kind: Literal["station", "estimate", "unavailable"]
+
+
+class CatalogueReview(BaseModel):
+    provider_id: int
+    name: str
+    province: str
+    reason: str
+
+
+class CatalogueMetadata(BaseModel):
+    aliases: dict[int, list[str]]
+    pending: list[CatalogueReview]
 
 
 def city_scope(user: User):
@@ -60,6 +77,26 @@ def utc_timestamp(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
+@router.get("/catalogue", response_model=CatalogueMetadata)
+def catalogue_metadata(db: Database, user: CurrentUser):
+    scoped = city_scope(user).join(Province, Region.province_id == Province.id).with_only_columns(
+        City.id, Province.name, Region.name, City.name
+    )
+    scoped_ids = {(province, region, name): city_id for city_id, province, region, name in db.execute(scoped)}
+    aliases: dict[int, list[str]] = {}
+    pending = []
+    for entry in CATALOGUE:
+        if entry.status == "pending":
+            if user.role in {"citizen", "super_admin"}:
+                pending.append({"provider_id": entry.provider_id, "name": entry.provider_name,
+                                "province": entry.province, "reason": entry.note})
+        elif entry.provider_name and entry.provider_name != entry.city:
+            city_id = scoped_ids.get(entry.locality)
+            if city_id is not None:
+                aliases.setdefault(city_id, []).append(entry.provider_name)
+    return {"aliases": aliases, "pending": pending}
+
+
 @router.get("/cities", response_model=list[CitySnapshot])
 def cities(db: Database, user: CurrentUser):
     scoped_cities = db.scalars(city_scope(user).order_by(City.name, City.id)).all()
@@ -68,20 +105,25 @@ def cities(db: Database, user: CurrentUser):
     now = datetime.now(timezone.utc)
     ranked = (
         select(AQIReading.id, func.row_number().over(
-            partition_by=AQIReading.city_id,
+            partition_by=(AQIReading.city_id, AQIReading.source),
             order_by=(AQIReading.recorded_at.desc(), AQIReading.id.desc()),
         ).label("position"))
         .join(City, City.id == AQIReading.city_id)
         .where(
             City.id.in_([city.id for city in scoped_cities]),
-            AQIReading.source == "WAQI",
-            AQIReading.station_id == City.waqi_station_id,
-            AQIReading.recorded_at <= now,
+            or_(
+                and_(AQIReading.source == "WAQI", AQIReading.station_id == City.waqi_station_id,
+                     AQIReading.recorded_at <= now),
+                and_(AQIReading.source == HAWANAMA_SOURCE, AQIReading.station_id.is_(None),
+                     AQIReading.recorded_at <= now),
+                and_(AQIReading.source == CAMS_SOURCE, AQIReading.station_id.is_(None),
+                     AQIReading.recorded_at.between(now - CURRENT_MAX_AGE, now)),
+            ),
         )
         .subquery()
     )
     readings = {
-        reading.city_id: reading
+        (reading.city_id, reading.source): reading
         for reading in db.scalars(
             select(AQIReading).join(ranked, ranked.c.id == AQIReading.id)
             .where(ranked.c.position == 1)
@@ -89,9 +131,16 @@ def cities(db: Database, user: CurrentUser):
     }
     result = []
     for city in scoped_cities:
-        observation = readings.get(city.id)
+        waqi = readings.get((city.id, "WAQI"))
+        paqi = readings.get((city.id, HAWANAMA_SOURCE))
+        observation = max((reading for reading in (paqi, waqi) if reading is not None),
+                          key=lambda reading: utc_timestamp(reading.recorded_at), default=None)
+        estimate = readings.get((city.id, CAMS_SOURCE))
         if observation is None:
             freshness = "unavailable"
+        elif observation.source == HAWANAMA_SOURCE:
+            freshness = ("recent" if now - utc_timestamp(observation.recorded_at) <= CURRENT_MAX_AGE
+                         else "cached")
         elif (
             city.waqi_poll_status == "ok"
             and city.waqi_polled_at is not None
@@ -101,7 +150,16 @@ def cities(db: Database, user: CurrentUser):
             freshness = "recent"
         else:
             freshness = "cached"
+        # Retain the measured value for provenance even if an estimate is
+        # preferred on screen after the measurement ages out.
+        if estimate and (not observation or now - utc_timestamp(observation.recorded_at) > CURRENT_MAX_AGE):
+            display_kind = "estimate"
+        elif observation:
+            display_kind = "station"
+        else:
+            display_kind = "unavailable"
         result.append({"city": city, "observation": observation, "freshness": freshness,
+                       "estimate": estimate, "display_kind": display_kind,
                        "provider_status": city.waqi_poll_status,
                        "station_configured": city.waqi_station_id is not None})
     return result
@@ -113,16 +171,21 @@ def history(
     db: Database,
     user: CurrentUser,
     hours: Annotated[int, Query(ge=1, le=24 * 31)] = 72,
+    series: Literal["observed", "hawanama", "estimated"] = "observed",
 ):
     city = scoped_city(db, user, city_id)
     end = datetime.now(timezone.utc)
+    if series == "observed":
+        source_filter = and_(AQIReading.source == "WAQI", AQIReading.station_id.is_not(None),
+                             AQIReading.station_id == city.waqi_station_id)
+    else:
+        source = CAMS_SOURCE if series == "estimated" else HAWANAMA_SOURCE
+        source_filter = and_(AQIReading.source == source, AQIReading.station_id.is_(None))
     return db.scalars(
         select(AQIReading)
         .where(
             AQIReading.city_id == city.id,
-            AQIReading.source == "WAQI",
-            AQIReading.station_id == city.waqi_station_id,
-            AQIReading.station_id.is_not(None),
+            source_filter,
             AQIReading.recorded_at.between(end - timedelta(hours=hours), end),
         )
         .order_by(AQIReading.recorded_at)
