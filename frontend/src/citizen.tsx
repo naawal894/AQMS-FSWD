@@ -123,13 +123,104 @@ function defaultMonitorCity(cities: Snapshot[], favorites: City[] | undefined, l
     byReading.find(({reading}) => reading)?.item ?? cities[0];
 }
 
-function MonitoringMap({cities, selected, navigate}: {
-  cities: Snapshot[]; selected?: number; navigate: CitizenNavigate;
+function MonitoringMap({cities, selected, regions, provinces, navigate}: {
+  cities: Snapshot[]; selected?: number; regions: Region[]; provinces: Province[]; navigate: CitizenNavigate;
 }) {
+  const [provinceFilter, setProvinceFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "measured" | "estimate">("all");
+  const [resetSignal, setResetSignal] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded]);
+
+  const sortedProvinces = useMemo(
+    () => provinces.slice().sort((a, b) => a.name.localeCompare(b.name)),
+    [provinces]
+  );
+  const regionProvince = useMemo(
+    () => new Map(regions.map(region => [region.id, region.province_id])),
+    [regions]
+  );
+  const visibleCities = useMemo(() => cities.filter(item => {
+    if (provinceFilter && String(regionProvince.get(item.city.region_id) ?? "") !== provinceFilter) return false;
+    if (sourceFilter === "measured") return item.display_kind !== "estimate" && Boolean(item.observation);
+    if (sourceFilter === "estimate") return item.display_kind === "estimate";
+    return true;
+  }), [cities, provinceFilter, sourceFilter, regionProvince]);
+
+  const measuredCount = visibleCities.filter(item => item.display_kind !== "estimate" && Boolean(item.observation)).length;
+  const estimateCount = visibleCities.filter(item => item.display_kind === "estimate").length;
+  const selectedProvince = sortedProvinces.find(item => String(item.id) === provinceFilter);
+  const selectedCity = cities.find(item => item.city.id === selected)?.city;
+  const allCities = useMemo(() => cities.map(item => item.city), [cities]);
+
+  function handleSearchChoose(id: number) {
+    if (!visibleCities.some(item => item.city.id === id)) {
+      setProvinceFilter("");
+      setSourceFilter("all");
+    }
+    navigate("/map", id);
+  }
+
+  function handleProvinceChange(nextValue: string) {
+    setProvinceFilter(nextValue);
+    if (!nextValue) setResetSignal(value => value + 1);
+  }
+
+  function handleReset() {
+    setProvinceFilter("");
+    setSourceFilter("all");
+    setResetSignal(value => value + 1);
+  }
+
   return <section className="citizen-panel citizen-map-panel">
-    <div className="citizen-section-heading"><h2>Pakistan monitoring map</h2></div>
+    <div className="citizen-section-heading">
+      <h2>Pakistan monitoring map</h2>
+      <p className="map-summary" role="status">
+        Showing {visibleCities.length} {visibleCities.length === 1 ? "city" : "cities"} · {measuredCount} measured · {estimateCount} {estimateCount === 1 ? "estimate" : "estimates"}
+      </p>
+    </div>
+    <div className="map-toolbar" role="search" aria-label="Map filters">
+      <CityPicker cities={allCities} regions={regions} selected={selectedCity} onChoose={handleSearchChoose} />
+      <div className="map-filter-field">
+        <label htmlFor="map-province-filter">Province or territory</label>
+        <select id="map-province-filter" value={provinceFilter} onChange={event => handleProvinceChange(event.target.value)}>
+          <option value="">All Pakistan</option>
+          {sortedProvinces.map(province => <option key={province.id} value={String(province.id)}>{province.name}</option>)}
+        </select>
+      </div>
+      <div className="map-filter-field">
+        <label htmlFor="map-source-filter">Data source</label>
+        <select id="map-source-filter" value={sourceFilter} onChange={event => setSourceFilter(event.target.value as "all" | "measured" | "estimate")}>
+          <option value="all">All sources</option>
+          <option value="measured">Measured stations</option>
+          <option value="estimate">Model estimates</option>
+        </select>
+      </div>
+      <div className="map-toolbar-actions">
+        <button type="button" className="button-secondary" onClick={handleReset}>Reset view</button>
+        <button type="button" className="button-secondary" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>
+          {expanded ? "Collapse map" : "Expand map"}
+        </button>
+      </div>
+    </div>
     <Suspense fallback={<p role="status">Loading city map.</p>}>
-      <CitizenMap cities={cities} selected={selected} onSelect={id => navigate("/map", id)} />
+      <CitizenMap
+        cities={visibleCities}
+        selected={selected}
+        onSelect={id => navigate("/map", id)}
+        focusProvince={selectedProvince?.name ?? null}
+        resetSignal={resetSignal}
+        expanded={expanded}
+        suppressPopup
+      />
     </Suspense>
     <details><summary>AQI map legend</summary><ul className="citizen-series-key">
       {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
@@ -139,7 +230,7 @@ function MonitoringMap({cities, selected, navigate}: {
     </ul></details>
     {selected && <p><a href={href("/monitor", selected)}
       onClick={event => navigateLink(event, () => navigate("/monitor", selected))}>View selected city’s air quality</a></p>}
-    <CityCards cities={cities} selected={selected} onSelect={id => navigate("/map", id)} />
+    <CityCards cities={visibleCities} selected={selected} onSelect={id => navigate("/map", id)} />
   </section>;
 }
 
@@ -464,7 +555,8 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           api={api} cities={catalogue.data} regions={regions.data ?? []} provinces={provinces.data ?? []}
           detailPath="/monitor" revision={revision} favorites={{cities: favorites.data, busy, toggle: toggleFavorite}} />}
         {location.allowed && location.path === "/map" && Boolean(catalogue.data?.length) && <MonitoringMap
-          cities={catalogue.data!} selected={selected?.city.id} navigate={navigate} />}
+          cities={catalogue.data!} selected={selected?.city.id} regions={regions.data ?? []}
+          provinces={provinces.data ?? []} navigate={navigate} />}
         {location.allowed && location.path === "/compare" && Boolean(cityOptions.length) && <Suspense fallback={<p role="status">Loading comparison…</p>}>
           <CityComparison key={location.city} api={api} cityOptions={cityOptions} regions={regions.data} initialCityId={location.city} />
         </Suspense>}

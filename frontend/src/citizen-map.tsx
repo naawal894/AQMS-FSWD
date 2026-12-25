@@ -160,16 +160,134 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
   </>;
 }
 
-export default function CitizenMap({cities, selected, onSelect, overview = false}: {
-  cities: Snapshot[]; selected?: number; onSelect: (id: number) => void; overview?: boolean;
+function normalizeAdminKey(value: string) {
+  return value.trim().toLowerCase().replaceAll("&", "and").replace(/\s+/g, " ");
+}
+
+function escapeHtml(text: string) {
+  return text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
+
+function markerTooltipText(item: Snapshot) {
+  const observation = displayedReading(item);
+  return observation
+    ? `${item.city.name} · AQI ${Math.round(observation.aqi)} · ${freshnessLabel(item)} · ${sourceLabel(observation.source)} · ${timestamp(observation.recorded_at)}`
+    : `${item.city.name} · No reading available`;
+}
+
+function markerAccessibleTitle(item: Snapshot) {
+  const observation = displayedReading(item);
+  return observation
+    ? `${item.city.name}, AQI ${Math.round(observation.aqi)}, ${freshnessLabel(item)}`
+    : `${item.city.name}, No reading available`;
+}
+
+function computeFullBadgeIds(cities: Snapshot[], selected: number | undefined, zoom: number) {
+  const full = new Set<number>();
+  if (selected !== undefined) full.add(selected);
+  if (zoom >= 8.5) {
+    for (const item of cities) {
+      if (item.city.latitude !== null && item.city.longitude !== null) full.add(item.city.id);
+    }
+    return full;
+  }
+  const cellSize = zoom < 6.8 ? 0.55 : 0.2;
+  const occupied = new Set<string>();
+  const ranked = cities
+    .filter(({city}) => city.latitude !== null && city.longitude !== null)
+    .slice()
+    .sort((a, b) => {
+      const aSel = Number(a.city.id === selected);
+      const bSel = Number(b.city.id === selected);
+      if (aSel !== bSel) return bSel - aSel;
+      const aMeas = Number(a.display_kind !== "estimate" && Boolean(a.observation));
+      const bMeas = Number(b.display_kind !== "estimate" && Boolean(b.observation));
+      if (aMeas !== bMeas) return bMeas - aMeas;
+      const aAqi = displayedReading(a)?.aqi ?? -1;
+      const bAqi = displayedReading(b)?.aqi ?? -1;
+      if (aAqi !== bAqi) return bAqi - aAqi;
+      return a.city.name.localeCompare(b.city.name);
+    });
+  for (const item of ranked) {
+    const lat = item.city.latitude!;
+    const lng = item.city.longitude!;
+    const cellKey = `${Math.floor(lat / cellSize)}:${Math.floor(lng / cellSize)}`;
+    if (!occupied.has(cellKey)) {
+      occupied.add(cellKey);
+      full.add(item.city.id);
+    }
+  }
+  return full;
+}
+
+function buildMarkerIcon(item: Snapshot, isSelected: boolean, isFull: boolean, showLabel: boolean) {
+  const observation = displayedReading(item);
+  const band = observation ? aqiBand(observation.aqi) : undefined;
+  const isEstimate = item.display_kind === "estimate" || item.freshness === "cached";
+  const classes = ["aqi-pin"];
+  if (!isFull) classes.push("aqi-pin--dot");
+  if (isSelected) classes.push("aqi-pin--selected");
+  if (isEstimate && observation) classes.push("aqi-pin--estimate");
+  if (!observation) classes.push("aqi-pin--unavailable");
+  if (showLabel && isFull) classes.push("aqi-pin--labeled");
+  const bg = observation ? band?.color ?? "#53677a" : "";
+  const style = observation ? ` style="background:${bg}"` : "";
+  const value = isFull ? (observation ? String(Math.round(observation.aqi)) : "—") : "";
+  const label = showLabel && isFull ? `<span class="aqi-pin-name">${escapeHtml(item.city.name)}</span>` : "";
+  const html = `<span class="${classes.join(" ")}"${style}>${value}</span>${label}`;
+  const iconSize: [number, number] = isFull ? (isSelected ? [46, 28] : [40, 24]) : [24, 24];
+  return L.divIcon({
+    className: "aqi-marker",
+    html,
+    iconSize,
+    iconAnchor: [iconSize[0] / 2, iconSize[1] / 2],
+  });
+}
+
+export default function CitizenMap({
+  cities,
+  selected,
+  onSelect,
+  overview = false,
+  focusProvince = null,
+  resetSignal = 0,
+  expanded = false,
+  suppressPopup = false,
+}: {
+  cities: Snapshot[];
+  selected?: number;
+  onSelect: (id: number) => void;
+  overview?: boolean;
+  focusProvince?: string | null;
+  resetSignal?: number;
+  expanded?: boolean;
+  suppressPopup?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const markers = useRef(new Map<number, L.CircleMarker>());
+  const mapRef = useRef<L.Map | null>(null);
+  const boundaryRef = useRef<L.GeoJSON | null>(null);
+  const markerLayerRef = useRef<L.LayerGroup | null>(null);
+  const markersRef = useRef(new Map<number, L.Marker>());
+  const citiesRef = useRef(cities);
+  const lastFlownIdRef = useRef<number | undefined>(undefined);
   const select = useRef(onSelect);
   const [tileError, setTileError] = useState(false);
+  const [zoom, setZoom] = useState(5.5);
+  const [mapVersion, setMapVersion] = useState(0);
   const {tileUrl, attribution, maxNativeZoom, maxZoom, mode} = resolveTileConfig();
   const hasLocations = cities.some(({city}) => city.latitude !== null && city.longitude !== null);
+
   useEffect(() => { select.current = onSelect; }, [onSelect]);
+  useEffect(() => { citiesRef.current = cities; }, [cities]);
 
   useEffect(() => {
     if (!container.current || !hasLocations) return;
@@ -195,44 +313,151 @@ export default function CitizenMap({cities, selected, onSelect, overview = false
       interactive: false,
       style: {color: "#8c4a27", weight: 1.9, dashArray: "6 4", opacity: 0.9},
     });
-    const fit = () => map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
-    fit();
+    map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
     boundary.addTo(map);
     disputed.addTo(map);
-    const rendered = new Map<number, L.CircleMarker>();
-    for (const item of cities) {
-      const {city, freshness} = item;
-      const observation = displayedReading(item);
-      if (city.latitude === null || city.longitude === null) continue;
-      const point: L.LatLngTuple = [city.latitude, city.longitude];
-      const popup = document.createElement("span");
-      popup.textContent = observation
-        ? `${city.name} · AQI ${Math.round(observation.aqi)} · ${freshnessLabel(item)} · ${sourceLabel(observation.source)} · ${timestamp(observation.recorded_at)}`
-        : `${city.name} · No reading available`;
-      const marker = L.circleMarker(point, {
-        radius: 6, weight: 2, color: observation ? "#fff" : "#bccad1",
-        fillColor: observation ? aqiBand(observation.aqi)?.color : "#123747",
-        fillOpacity: observation ? 1 : 0.5,
-        dashArray: item.display_kind === "estimate" || freshness === "cached" ? "2 3" : undefined,
-      }).addTo(map).bindPopup(popup);
-      marker.bindTooltip(city.name, {direction: "top", offset: [0, -6]});
-      marker.on("click", () => select.current(city.id));
-      rendered.set(city.id, marker);
-    }
-    markers.current = rendered;
-    const resize = new ResizeObserver(() => { map.invalidateSize(); if (overview) fit(); });
+    const markerLayer = L.layerGroup().addTo(map);
+    mapRef.current = map;
+    boundaryRef.current = boundary;
+    markerLayerRef.current = markerLayer;
+    setZoom(map.getZoom());
+    setMapVersion(value => value + 1);
+    const onZoomEnd = () => setZoom(map.getZoom());
+    map.on("zoomend", onZoomEnd);
+    const resize = new ResizeObserver(() => { map.invalidateSize({pan: false}); });
     resize.observe(container.current);
-    return () => { resize.disconnect(); markers.current = new Map(); map.remove(); };
-  }, [cities, hasLocations, overview, tileUrl, attribution, maxNativeZoom, maxZoom]);
+    return () => {
+      map.off("zoomend", onZoomEnd);
+      resize.disconnect();
+      markersRef.current = new Map();
+      markerLayerRef.current = null;
+      boundaryRef.current = null;
+      mapRef.current = null;
+      map.remove();
+    };
+  }, [hasLocations, overview, tileUrl, attribution, maxNativeZoom, maxZoom]);
 
   useEffect(() => {
-    for (const [id, marker] of markers.current) marker.setRadius(id === selected ? 9 : 6);
-  }, [selected, cities]);
+    const markerLayer = markerLayerRef.current;
+    if (!markerLayer) return;
+    const activeIds = new Set<number>();
+    const fullBadgeIds = computeFullBadgeIds(cities, selected, zoom);
+    const markers = markersRef.current;
+
+    for (const item of cities) {
+      const {city} = item;
+      if (city.latitude === null || city.longitude === null) continue;
+      activeIds.add(city.id);
+      const point: L.LatLngTuple = [city.latitude, city.longitude];
+      const isSelected = city.id === selected;
+      const isFull = fullBadgeIds.has(city.id);
+      const showLabel = zoom >= 8.5 || isSelected;
+      const icon = buildMarkerIcon(item, isSelected, isFull, showLabel);
+      const tooltipText = markerTooltipText(item);
+      const titleText = markerAccessibleTitle(item);
+      const zIndexOffset = isSelected ? 1000 : isFull ? 300 : 100;
+
+      let marker = markers.get(city.id);
+      if (!marker) {
+        marker = L.marker(point, {icon, keyboard: true, title: titleText, zIndexOffset});
+        marker.bindTooltip(tooltipText, {direction: "top", offset: [0, -10]});
+        marker.on("click", () => select.current(city.id));
+        marker.addTo(markerLayer);
+        markers.set(city.id, marker);
+      } else {
+        marker.setLatLng(point);
+        marker.setIcon(icon);
+        marker.setZIndexOffset(zIndexOffset);
+        marker.setTooltipContent(tooltipText);
+        const el = marker.getElement();
+        if (el) {
+          el.setAttribute("title", titleText);
+          el.setAttribute("aria-label", titleText);
+        }
+      }
+      if (suppressPopup) {
+        if (marker.getPopup()) marker.unbindPopup();
+      } else {
+        const popup = document.createElement("span");
+        popup.textContent = tooltipText;
+        if (marker.getPopup()) {
+          marker.setPopupContent(popup);
+        } else {
+          marker.bindPopup(popup);
+        }
+      }
+    }
+
+    for (const [id, marker] of markers) {
+      if (!activeIds.has(id)) {
+        markerLayer.removeLayer(marker);
+        markers.delete(id);
+      }
+    }
+  }, [cities, selected, zoom, suppressPopup, mapVersion]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (selected === undefined) {
+      lastFlownIdRef.current = undefined;
+      return;
+    }
+    if (selected === lastFlownIdRef.current) return;
+    const item = citiesRef.current.find(({city}) => city.id === selected);
+    if (!item || item.city.latitude === null || item.city.longitude === null) return;
+    const target: L.LatLngTuple = [item.city.latitude, item.city.longitude];
+    const targetZoom = Math.min(10.5, Math.max(map.getZoom(), 8.5));
+    lastFlownIdRef.current = selected;
+    map.stop();
+    if (prefersReducedMotion()) {
+      map.setView(target, targetZoom, {animate: false});
+    } else {
+      map.flyTo(target, targetZoom, {duration: 0.85, easeLinearity: 0.25});
+    }
+  }, [selected, mapVersion]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focusProvince) return;
+    const key = normalizeAdminKey(focusProvince);
+    const feature = pakistanAdminBoundaries.features.find(
+      item => normalizeAdminKey(item.properties.name) === key || item.properties.iso === focusProvince
+    );
+    if (!feature) return;
+    const bounds = L.geoJSON(feature).getBounds();
+    if (!bounds.isValid()) return;
+    map.stop();
+    if (prefersReducedMotion()) {
+      map.fitBounds(bounds, {padding: [24, 24], maxZoom: 9, animate: false});
+    } else {
+      map.flyToBounds(bounds, {padding: [24, 24], maxZoom: 9, duration: 0.8});
+    }
+  }, [focusProvince, mapVersion]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const boundary = boundaryRef.current;
+    if (!map || !boundary || resetSignal <= 0) return;
+    map.stop();
+    if (prefersReducedMotion()) {
+      map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
+    } else {
+      map.flyToBounds(boundary.getBounds(), {padding: [18, 20], duration: 0.8});
+    }
+  }, [resetSignal, mapVersion]);
+
+  useEffect(() => {
+    if (!mapRef.current) return;
+    const frame = requestAnimationFrame(() => mapRef.current?.invalidateSize({pan: false}));
+    return () => cancelAnimationFrame(frame);
+  }, [expanded]);
 
   if (!hasLocations) return <p className="citizen-note">City locations are unavailable. Use the city list below.</p>;
   const mapClass = [
     "citizen-map-canvas",
     overview ? "coverage-map" : "pakistan-map",
+    expanded ? "is-expanded" : "",
     !tileUrl || tileError ? "is-offline-fallback" : "",
   ].filter(Boolean).join(" ");
   const notice = tileError
