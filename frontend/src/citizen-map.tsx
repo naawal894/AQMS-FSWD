@@ -6,10 +6,43 @@ import { aqiBand, displayedReading, freshnessLabel, sourceLabel } from "./citize
 import { pakistanBoundary } from "./pakistan-boundary";
 import "leaflet/dist/leaflet.css";
 
-export function resolveTileConfig() {
-  const tileUrl = (import.meta.env.VITE_TILE_URL as string | undefined)?.trim() || undefined;
-  const attribution = (import.meta.env.VITE_TILE_ATTRIBUTION as string | undefined)?.trim() || undefined;
-  return {tileUrl, attribution};
+export const DEFAULT_TERRAIN_TILE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}";
+export const DEFAULT_TERRAIN_ATTRIBUTION =
+  'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> &mdash; Source: Esri';
+export const DEFAULT_TERRAIN_MAX_NATIVE_ZOOM = 13;
+export const DEFAULT_TERRAIN_MAX_ZOOM = 17;
+
+export type TileConfig = {
+  tileUrl: string | undefined;
+  attribution: string | undefined;
+  maxNativeZoom: number;
+  maxZoom: number;
+  mode: "default" | "custom" | "unattributed" | "offline";
+};
+
+export function resolveTileConfig(
+  rawUrl: string | undefined = import.meta.env.VITE_TILE_URL as string | undefined,
+  rawAttribution: string | undefined = import.meta.env.VITE_TILE_ATTRIBUTION as string | undefined,
+): TileConfig {
+  const tileUrl = rawUrl?.trim() || undefined;
+  const attribution = rawAttribution?.trim() || undefined;
+  if (tileUrl && /^(off|none)$/i.test(tileUrl)) {
+    return {tileUrl: undefined, attribution: undefined, maxNativeZoom: 17, maxZoom: 17, mode: "offline"};
+  }
+  if (tileUrl && attribution) {
+    return {tileUrl, attribution, maxNativeZoom: 18, maxZoom: 18, mode: "custom"};
+  }
+  if (tileUrl && !attribution) {
+    return {tileUrl: undefined, attribution: undefined, maxNativeZoom: 17, maxZoom: 17, mode: "unattributed"};
+  }
+  return {
+    tileUrl: DEFAULT_TERRAIN_TILE_URL,
+    attribution: DEFAULT_TERRAIN_ATTRIBUTION,
+    maxNativeZoom: DEFAULT_TERRAIN_MAX_NATIVE_ZOOM,
+    maxZoom: DEFAULT_TERRAIN_MAX_ZOOM,
+    mode: "default",
+  };
 }
 
 export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick}: {
@@ -24,14 +57,24 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
   const mapRef = useRef<L.Map | null>(null);
   const pickRef = useRef(onPick);
   const [tileError, setTileError] = useState(false);
-  const {tileUrl, attribution} = resolveTileConfig();
+  const {tileUrl, attribution, maxNativeZoom, maxZoom, mode} = resolveTileConfig();
   const hasGeography = Boolean(center || bounds.length > 0);
   useEffect(() => { pickRef.current = onPick; }, [onPick]);
 
   useEffect(() => {
-    if (!container.current || !tileUrl || !attribution || !hasGeography) return;
+    if (!container.current || !hasGeography) return;
     setTileError(false);
     const map = L.map(container.current, {scrollWheelZoom: false});
+    L.geoJSON(pakistanBoundary, {
+      interactive: false,
+      attribution: "Natural Earth",
+      style: {
+        color: "#0f4c3f",
+        weight: 1.25,
+        fillColor: "#1f6d5c",
+        fillOpacity: tileUrl ? 0.08 : 0.2,
+      },
+    }).addTo(map);
     if (center) {
       map.setView(center, 11);
     } else if (bounds.length === 1) {
@@ -39,7 +82,12 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
     } else {
       map.fitBounds(bounds, {padding: [24, 24], maxZoom: 9});
     }
-    L.tileLayer(tileUrl, {attribution}).on("tileerror", () => setTileError(true)).addTo(map);
+    if (tileUrl && attribution) {
+      L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
+        .on("tileerror", () => setTileError(true))
+        .on("tileload", () => setTileError(false))
+        .addTo(map);
+    }
     map.on("click", (event: L.LeafletMouseEvent) => {
       const lat = Number(event.latlng.lat.toFixed(5));
       const lng = Number(event.latlng.lng.toFixed(5));
@@ -54,7 +102,7 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
       mapRef.current = null;
       map.remove();
     };
-  }, [tileUrl, attribution, hasGeography]);
+  }, [tileUrl, attribution, maxNativeZoom, maxZoom, hasGeography]);
 
   useEffect(() => {
     if (!mapRef.current || !center) return;
@@ -81,13 +129,21 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
     }
   }, [latitude, longitude]);
 
-  if (!tileUrl || !attribution || !hasGeography) {
-    return <p className="citizen-note">Map tiles are unavailable. Enter latitude and longitude directly below.</p>;
+  if (!hasGeography) {
+    return <p className="citizen-note">Map geography is unavailable. Enter latitude and longitude directly below.</p>;
   }
+  const fallbackNotice = tileError
+    ? "Terrain tiles couldn’t load. Boundary view and numeric coordinate inputs remain active."
+    : mode === "unattributed"
+      ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Boundary view and numeric coordinate inputs remain active."
+      : !tileUrl
+        ? "Terrain tiles are turned off. Boundary view and numeric coordinate inputs remain active."
+        : null;
+  const pickerClass = !tileUrl || tileError ? "citizen-map-canvas is-offline-fallback" : "citizen-map-canvas";
   return <>
     <p className="citizen-note">Click the map to place an incident pin, or enter exact coordinates below.</p>
-    {tileError && <p className="citizen-note" role="status">Map tiles couldn’t load. Numeric coordinate inputs remain active.</p>}
-    <div className="citizen-map-canvas" ref={container} aria-label="Incident coordinate picker map" />
+    {fallbackNotice && <p className="citizen-note" role="status">{fallbackNotice}</p>}
+    <div className={pickerClass} ref={container} aria-label="Incident coordinate picker map" />
   </>;
 }
 
@@ -98,7 +154,7 @@ export default function CitizenMap({cities, selected, onSelect, overview = false
   const markers = useRef(new Map<number, L.CircleMarker>());
   const select = useRef(onSelect);
   const [tileError, setTileError] = useState(false);
-  const {tileUrl, attribution} = resolveTileConfig();
+  const {tileUrl, attribution, maxNativeZoom, maxZoom, mode} = resolveTileConfig();
   const hasLocations = cities.some(({city}) => city.latitude !== null && city.longitude !== null);
   useEffect(() => { select.current = onSelect; }, [onSelect]);
 
@@ -106,12 +162,20 @@ export default function CitizenMap({cities, selected, onSelect, overview = false
     if (!container.current || !hasLocations) return;
     setTileError(false);
     const map = L.map(container.current, {scrollWheelZoom: false, zoomControl: !overview, zoomSnap: 0.25});
-    if (!overview && tileUrl && attribution) {
-      L.tileLayer(tileUrl, {attribution}).on("tileerror", () => setTileError(true)).addTo(map);
+    if (tileUrl && attribution) {
+      L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
+        .on("tileerror", () => setTileError(true))
+        .on("tileload", () => setTileError(false))
+        .addTo(map);
     }
     const boundary = L.geoJSON(pakistanBoundary, {
       interactive: false, attribution: "Natural Earth",
-      style: {color: "#3b947f", weight: 1.5, fillColor: "#2c7c6c", fillOpacity: 0.34},
+      style: {
+        color: "#0f4c3f",
+        weight: 1.5,
+        fillColor: "#1f6d5c",
+        fillOpacity: tileUrl ? 0.14 : 0.24,
+      },
     });
     const fit = () => map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
     fit();
@@ -140,16 +204,26 @@ export default function CitizenMap({cities, selected, onSelect, overview = false
     const resize = new ResizeObserver(() => { map.invalidateSize(); if (overview) fit(); });
     resize.observe(container.current);
     return () => { resize.disconnect(); markers.current = new Map(); map.remove(); };
-  }, [cities, hasLocations, overview, tileUrl, attribution]);
+  }, [cities, hasLocations, overview, tileUrl, attribution, maxNativeZoom, maxZoom]);
 
   useEffect(() => {
     for (const [id, marker] of markers.current) marker.setRadius(id === selected ? 9 : 6);
   }, [selected, cities]);
 
   if (!hasLocations) return <p className="citizen-note">City locations are unavailable. Use the city list below.</p>;
+  const mapClass = [
+    "citizen-map-canvas",
+    overview ? "coverage-map" : "pakistan-map",
+    !tileUrl || tileError ? "is-offline-fallback" : "",
+  ].filter(Boolean).join(" ");
+  const notice = tileError
+    ? "Terrain tiles couldn’t load. Pakistan boundaries and city markers remain active."
+    : mode === "unattributed"
+      ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Using local boundary view."
+      : null;
   return <>
-    {tileError && <p className="citizen-note" role="status">Background tiles couldn’t load. City markers and the Pakistan outline are available.</p>}
-    <div className={overview ? "citizen-map-canvas coverage-map" : "citizen-map-canvas pakistan-map"}
+    {notice && <p className="citizen-note" role="status">{notice}</p>}
+    <div className={mapClass}
       ref={container} aria-label="Pakistan map of monitored city locations" />
   </>;
 }

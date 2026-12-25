@@ -188,15 +188,22 @@
 }
 
 .citizen-map-canvas.coverage-map, .citizen-map-canvas.pakistan-map {
-  border: 0;
-  border-radius: 0;
-  background-color: transparent;
-  background-image: linear-gradient(#bcf6ec14 1px, transparent 1px), linear-gradient(90deg, #bcf6ec14 1px, transparent 1px);
-  background-size: 26px 26px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background-color: #eae6d9;
 }
 .citizen-map-canvas.coverage-map { height: 100%; min-height: 300px; }
-.citizen-map-canvas.pakistan-map { height: 410px; border-radius: 14px; background-color: #0b3540; }
-.coverage-map .leaflet-control-attribution, .pakistan-map .leaflet-control-attribution { border-radius: 5px 0 0; }
+.citizen-map-canvas.pakistan-map { height: 460px; border-radius: 14px; background-color: #eae6d9; }
+.citizen-map-canvas.is-offline-fallback {
+  background-color: #e7ece4;
+  background-image: radial-gradient(circle at 35% 30%, #f7f4ea 0%, #e7ece4 62%, #d9e3da 100%);
+}
+.citizen-map-canvas .leaflet-control-attribution {
+  border-radius: 5px 0 0;
+  background: rgba(250, 249, 242, 0.92);
+  color: var(--color-ink);
+}
+.citizen-map-canvas .leaflet-control-attribution a { color: var(--color-jade); }
 .monitor-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .monitor-controls .city-picker { width: clamp(180px, 23vw, 270px); }
 .monitor-controls > a { display: inline-flex; align-items: center; min-height: var(--control-target); font-weight: 650; }
@@ -254,7 +261,7 @@
 }
 @media (max-width: 650px) {
   .citizen-map-canvas.coverage-map { min-height: 225px; }
-  .citizen-map-canvas.pakistan-map { height: 300px; }
+  .citizen-map-canvas.pakistan-map { height: 320px; }
   .coverage-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .citizen-shell button.coverage-city { padding: 9px; }
   .monitor-controls .city-picker { flex: 1 1 155px; }
