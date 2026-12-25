@@ -8,12 +8,17 @@
   --color-sage: #e8eee4;
   --color-jade: #166052;
   --color-focus: #1458af;
-  font: 16px/1.5 "Source Sans 3", system-ui, sans-serif;
+  --font-ui: "Segoe UI", system-ui, sans-serif;
+  --font-editorial: Georgia, "Times New Roman", serif;
+  --font-metadata: Consolas, "Liberation Mono", monospace;
+  font: 16px/1.5 var(--font-ui);
   color: var(--color-ink);
   background: var(--color-paper);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+h1, h2, h3 { font-family: var(--font-editorial); }
+time { font-family: var(--font-metadata); font-variant-numeric: tabular-nums; }
 button, input, select, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .65; cursor: not-allowed; }

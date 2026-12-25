@@ -2,7 +2,6 @@
   min-height: 100vh;
   background: var(--color-paper);
   color: var(--color-ink);
-  font: 16px/1.5 "Source Sans 3", system-ui, sans-serif;
 }
 
 .citizen-shell a { color: var(--color-ink); text-underline-offset: .2em; }
@@ -121,7 +120,7 @@
 .citizen-aqi small { font-size: 1rem; letter-spacing: .03em; color: var(--color-muted); }
 .citizen-severity, .citizen-freshness, .citizen-observation-empty { font-size: 1.06rem; font-weight: 700; }
 .citizen-observation-meta dl { display: grid; gap: 8px; margin: 8px 0; }
-.citizen-observation-meta dt { color: var(--color-muted); }
+.citizen-observation-meta dt { font-family: var(--font-metadata); color: var(--color-muted); }
 .citizen-observation-meta dd { font-size: .94rem; font-weight: 500; }
 .citizen-actions { justify-content: flex-start; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--color-rule); }
 .citizen-pollutants { gap: 12px 22px; }
@@ -149,7 +148,7 @@
 .citizen-series-key { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 0; list-style: none; font-size: .86rem; }
 .citizen-series-key span { display: inline-block; width: 10px; height: 10px; margin-right: 6px; }
 .citizen-data-table { margin-top: 8px; }
-.citizen-data-table table { border-collapse: collapse; width: 100%; margin: 8px 0; text-align: left; }
+.citizen-data-table table { font-variant-numeric: tabular-nums; border-collapse: collapse; width: 100%; margin: 8px 0; text-align: left; }
 .citizen-data-table caption { text-align: left; font-weight: 650; }
 .citizen-data-table th, .citizen-data-table td { border-bottom: 1px solid var(--color-rule); padding: 6px; }
 .citizen-checkboxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr)); gap: 4px 12px; }
@@ -211,14 +210,14 @@
   overflow: hidden;
 }
 .coverage-hero-copy { position: relative; padding: clamp(18px, 2.2vw, 30px); z-index: 1; }
-.coverage-hero-copy h2 { color: white; font-family: "Aptos Display", "Trebuchet MS", system-ui, sans-serif; font-size: clamp(2.45rem, 4.5vw, 4.1rem); line-height: .99; letter-spacing: -.055em; font-weight: 750; margin: 9px 0; }
+.coverage-hero-copy h2 { color: white; font-size: clamp(2.45rem, 4.5vw, 4.1rem); line-height: .99; letter-spacing: -.035em; font-weight: 400; margin: 9px 0; }
 .coverage-hero-copy > p:not(.coverage-kicker) { color: #b6dcd6; max-width: 46ch; }
 .coverage-kicker { color: #96efbd; font-size: .72rem; font-weight: 800; letter-spacing: .15em; display: flex; align-items: center; gap: 8px; }
 .coverage-kicker span { width: 8px; height: 8px; border-radius: 50%; background: #96efbd; box-shadow: 0 0 0 4px #96efbd26; }
 .coverage-totals { display: flex; gap: clamp(13px, 3vw, 28px); margin-top: 13px; padding-top: 9px; border-top: 1px solid #d5fff82c; }
 .coverage-totals div { display: flex; flex-direction: column-reverse; }
 .coverage-totals dt { color: #b6dcd6; font-size: .75rem; }
-.coverage-totals dd { font-size: 1.62rem; line-height: 1.18; font-weight: 800; }
+.coverage-totals dd { font-variant-numeric: tabular-nums; font-size: 1.62rem; line-height: 1.18; font-weight: 800; }
 .citizen-map-canvas.coverage-map, .citizen-map-canvas.pakistan-map {
   border: 0;
   border-radius: 0;
