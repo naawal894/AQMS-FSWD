@@ -5,31 +5,6 @@
 }
 
 .citizen-shell a { color: var(--color-ink); text-underline-offset: .2em; }
-.citizen-shell :focus-visible { outline: 3px solid var(--color-focus); outline-offset: 2px; }
-.citizen-shell button, .citizen-shell .citizen-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  padding: 7px 13px;
-  border: 1px solid var(--color-ink);
-  border-radius: 10px;
-  background: var(--color-ink);
-  color: white;
-  font-size: .94rem;
-  font-weight: 650;
-  text-decoration: none;
-}
-.citizen-shell button:not(:disabled):hover, .citizen-shell .citizen-button:hover { background: var(--color-jade); color: white; }
-.citizen-shell button.secondary, .citizen-shell .citizen-secondary { background: var(--color-surface); color: var(--color-ink); }
-.citizen-shell button.secondary:not(:disabled):hover, .citizen-shell .citizen-secondary:hover { background: var(--color-sage); color: var(--color-ink); }
-.citizen-shell input:not([type=checkbox]):not([type=radio]), .citizen-shell select, .citizen-shell textarea {
-  min-height: 44px;
-  border: 1px solid #788597;
-  border-radius: 9px;
-  background: var(--color-surface);
-  color: var(--color-ink);
-}
 .citizen-shell h1, .citizen-shell h2, .citizen-shell h3 { margin: 0; }
 .citizen-shell h1 { font-size: 2rem; line-height: 1.2; }
 .citizen-shell h2 { font-size: 1.25rem; line-height: 1.4; }
