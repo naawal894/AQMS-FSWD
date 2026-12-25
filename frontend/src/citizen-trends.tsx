@@ -5,11 +5,12 @@ import type { Observation, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, useResource } from "./citizen-data";
 import {
   availableMetrics,
+  compareCityHistories,
   hourlySamples,
   insertGapBreaks,
   summarizeHistory,
 } from "./analytics/statistics";
-import type { ComparableChange, HistorySeries, HistorySummary, MetricDefinition, MetricKey } from "./analytics/statistics";
+import type { ComparableChange, HistorySeries, HistorySummary, HourlySample, MetricDefinition, MetricKey } from "./analytics/statistics";
 
 const hourMs = 3_600_000;
 const rangeOptions = [24, 72, 168, 720];
@@ -367,10 +368,17 @@ export function CityComparison({api, cityOptions, regions, initialCityId}: {
   const [selection, setSelection] = useState<number[]>(() =>
     initialCityId !== undefined && cityOptions.some(city => city.id === initialCityId) ? [initialCityId] : []
   );
+  const [search, setSearch] = useState("");
   const [source, setSource] = useState<HistorySeries>("hawanama");
   const [hours, setHours] = useState(72);
+  const [threshold, setThreshold] = useState(150);
   const [retry, setRetry] = useState(0);
-  const [result, setResult] = useState<{key: string; series: Series[]; failed: string[]; window: [number, number]}>();
+  const [result, setResult] = useState<{
+    key: string;
+    items: {id: number; name: string; color: string; samples: HourlySample[]}[];
+    failed: string[];
+    window: [number, number];
+  }>();
   const key = [hours, retry, source, ...selection].join("/");
   useEffect(() => {
     if (selection.length < 2) return;
@@ -383,30 +391,112 @@ export function CityComparison({api, cityOptions, regions, initialCityId}: {
     ))).then(results => {
       if (controller.signal.aborted) return;
       const failed: string[] = [];
-      const series: Series[] = [];
+      const items: {id: number; name: string; color: string; samples: HourlySample[]}[] = [];
       results.forEach((item, index) => {
         const city = selected[index];
         const name = comparisonLabel(city, cityOptions, regions);
         if (item.status === "rejected") failed.push(name);
-        else series.push({name, color: seriesColors[index],
-          points: observationPoints(item.value).filter(point => point.time >= start && point.time <= end)});
+        else {
+          const samples = hourlySamples(item.value, "aqi")
+            .filter(sample => sample.time >= start && sample.time <= end);
+          items.push({id: city.id, name, color: seriesColors[index], samples});
+        }
       });
-      setResult({key, series, failed, window: [start, end]});
+      setResult({key, items, failed, window: [start, end]});
     });
     return () => controller.abort();
   }, [api, cityOptions, hours, key, regions, selection, source]);
+
   const current = result?.key === key ? result : undefined;
+  const query = search.trim().toLowerCase();
+  const filteredOptions = cityOptions.filter(city => {
+    if (!query) return true;
+    const label = comparisonLabel(city, cityOptions, regions).toLowerCase();
+    return label.includes(query);
+  });
+
+  const comparison = current ? compareCityHistories(current.items, threshold) : undefined;
+  const populatedItems = current ? current.items.filter(item => item.samples.length > 0) : [];
+  const mergedRows = (() => {
+    const byTime = new Map<number, Record<string, number | null>>();
+    for (const item of populatedItems) {
+      const broken = insertGapBreaks(item.samples);
+      for (const pt of broken) {
+        const row = byTime.get(pt.time) ?? {time: pt.time};
+        row[`c_${item.id}`] = pt.value;
+        byTime.set(pt.time, row);
+      }
+    }
+    return Array.from(byTime.values()).sort((a, b) => (a.time ?? 0) - (b.time ?? 0));
+  })();
+  const maxVal = populatedItems.reduce((acc, item) => Math.max(acc, ...item.samples.map(s => s.value)), 100);
+  const yMax = Math.max(100, Math.ceil(maxVal * 1.12));
+  const bandAreas = aqiBands.reduce<{y1: number; y2: number; color: string; label: string}[]>((acc, band, index) => {
+    const y1 = index === 0 ? 0 : aqiBands[index - 1].max;
+    if (y1 >= yMax) return acc;
+    acc.push({y1, y2: Math.min(band.max, yMax), color: band.color, label: band.label});
+    return acc;
+  }, []);
+  const tickFmt = hours >= 720 ? dayTick : tick;
+  const cleanest = comparison && comparison.ranking.length >= 2
+    ? comparison.cities.find(c => c.id === comparison.ranking[0]) : undefined;
+  const highest = comparison && comparison.ranking.length >= 2
+    ? comparison.cities.find(c => c.id === comparison.ranking[comparison.ranking.length - 1]) : undefined;
+  const tableSeries: Series[] = populatedItems.map(item => ({
+    name: item.name,
+    color: item.color,
+    points: item.samples.map(s => ({time: s.time, aqi: s.value})),
+  }));
+
   return <section className="citizen-panel" aria-label="City comparison">
-    <div className="citizen-section-heading"><h2>{source === "estimated" ? "Estimated" : "Observed"} AQI by city</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    <div className="citizen-section-heading">
+      <h2>{source === "estimated" ? "Estimated" : "Observed"} AQI by city</h2>
+      <div className="comparison-controls">
+        <TimeRange hours={hours} onChange={setHours} />
+        <label className="citizen-range">Threshold
+          <select value={threshold} onChange={event => setThreshold(Number(event.target.value))}>
+            {[100, 150, 200, 300].map(val => <option key={val} value={val}>&gt; {val} AQI</option>)}
+          </select>
+        </label>
+      </div>
+    </div>
     <SeriesPicker series={source} onChange={setSource} />
-    <details className="citizen-comparison-picker">
-      <summary>Choose cities ({selection.length} selected)</summary>
+    {selection.length > 0 && <ul className="comparison-pills" aria-label="Selected cities">
+      {selection.map((id, index) => {
+        const city = cityOptions.find(item => item.id === id);
+        if (!city) return null;
+        return <li key={id}>
+          <span className="comparison-dot" style={{backgroundColor: seriesColors[index]}} aria-hidden="true" />
+          <span>{comparisonLabel(city, cityOptions, regions)}</span>
+          <button
+            type="button"
+            className="comparison-pill-remove"
+            aria-label={`Remove ${city.name}`}
+            onClick={() => setSelection(selection.filter(val => val !== id))}
+          >
+            ×
+          </button>
+        </li>;
+      })}
+    </ul>}
+    <details className="citizen-comparison-picker" open={selection.length < 2}>
+      <summary>Choose cities ({selection.length} of 4 selected)</summary>
+      <label className="comparison-search">
+        <span>Filter cities</span>
+        <input
+          type="search"
+          value={search}
+          placeholder="Search city name…"
+          onChange={event => setSearch(event.target.value)}
+        />
+      </label>
       <div className="citizen-checkboxes">
-        {cityOptions.map(city => <label key={city.id}>
+        {filteredOptions.map(city => <label key={city.id}>
           <input type="checkbox" checked={selection.includes(city.id)} disabled={selection.length >= 4 && !selection.includes(city.id)}
             onChange={event => setSelection(event.target.checked ? [...selection, city.id] : selection.filter(id => id !== city.id))} />
           {" "}{comparisonLabel(city, cityOptions, regions)}
         </label>)}
+        {filteredOptions.length === 0 && <p className="citizen-note">No cities match “{search}”.</p>}
       </div>
     </details>
     {selection.length < 2 && <p className="citizen-note">{cityOptions.length < 2
@@ -416,10 +506,105 @@ export function CityComparison({api, cityOptions, regions, initialCityId}: {
     {current?.failed.length ? <p role="alert">Couldn’t load {current.failed.join(", ")}.{" "}
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button>
     </p> : null}
-    {current?.series.filter(item => item.points.length === 0).map(item =>
-      <p className="citizen-note" key={item.name}>No {seriesLabels[source]} data for {item.name} in this time range.</p>)}
-    {current?.series.some(item => item.points.length > 0) &&
-      <ObservedChart series={current.series.filter(item => item.points.length > 0)} window={current.window} estimated={source === "estimated"} />}
+    {current?.items.filter(item => item.samples.length === 0).map(item =>
+      <p className="citizen-note" key={item.id}>No {seriesLabels[source]} data for {item.name} in this time range.</p>)}
+    {comparison && current && current.items.length > 0 && <>
+      <p className="citizen-note comparison-overlap" role="status">
+        {comparison.commonBuckets.length > 0
+          ? <>Comparing <strong>{comparison.commonBuckets.length}</strong> intersecting hourly bucket{comparison.commonBuckets.length === 1 ? "" : "s"} from {seriesLabels[source]}.{cleanest && highest ? <> Lowest common mean: <strong>{cleanest.name}</strong> ({formatMetricValue(cleanest.mean!)} AQI). Highest: <strong>{highest.name}</strong> ({formatMetricValue(highest.mean!)} AQI).</> : null}</>
+          : "No overlapping hourly timestamps in this window — common-window averages and rankings are omitted."}
+      </p>
+      <div className="comparison-table-wrap">
+        <table className="comparison-table">
+          <caption>Synchronized city comparison ({seriesLabels[source]}, threshold &gt; {threshold} AQI)</caption>
+          <thead>
+            <tr>
+              <th scope="col">City</th>
+              <th scope="col">Latest (PKT)</th>
+              <th scope="col">Common mean</th>
+              <th scope="col">Common min–max</th>
+              <th scope="col">&gt; {threshold} AQI</th>
+              <th scope="col">Common change</th>
+              <th scope="col">Samples</th>
+            </tr>
+          </thead>
+          <tbody>
+            {comparison.cities.map(city => <tr key={city.id}>
+              <th scope="row">
+                <span className="comparison-dot" style={{backgroundColor: city.color}} aria-hidden="true" />
+                {city.name}
+              </th>
+              <td>
+                {city.latest
+                  ? <><strong>{formatMetricValue(city.latest.value)}</strong><br /><small>{timestamp(new Date(city.latest.time).toISOString())}</small></>
+                  : "—"}
+              </td>
+              <td>{city.mean !== null ? `${formatMetricValue(city.mean)} AQI` : "—"}</td>
+              <td>{city.min !== null && city.max !== null ? `${formatMetricValue(city.min)}–${formatMetricValue(city.max)}` : "—"}</td>
+              <td>{city.aboveThreshold !== null ? `${city.aboveThreshold} of ${city.overlapCount}` : "—"}</td>
+              <td>
+                {city.change
+                  ? `${city.change.delta > 0 ? "+" : ""}${formatMetricValue(city.change.delta)} (${city.change.is24Hour ? "24h" : `${city.change.elapsedHours}h`})`
+                  : "—"}
+              </td>
+              <td>{city.totalSamples}h ({city.overlapCount} shared)</td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div>
+    </>}
+    {populatedItems.length > 0 && current && <>
+      <p className="citizen-note">
+        {source === "estimated" ? "Each point is a CAMS model estimate." : "Each point is based on measured station data."}{" "}
+        Gaps stay disconnected. Times are in PKT.
+      </p>
+      <ul className="citizen-series-key">
+        {populatedItems.map(item => <li key={item.id}><span style={{backgroundColor: item.color}} />{item.name}</li>)}
+      </ul>
+      <div className="citizen-chart">
+        <ResponsiveContainer>
+          <LineChart data={mergedRows} margin={{top: 8, right: 12, bottom: 6, left: 0}}>
+            <CartesianGrid stroke="#d4d9df" vertical={false} />
+            {bandAreas.map(area => (
+              <ReferenceArea key={area.label} y1={area.y1} y2={area.y2} fill={area.color} fillOpacity={0.07} ifOverflow="hidden" />
+            ))}
+            <XAxis
+              dataKey="time"
+              type="number"
+              scale="time"
+              domain={current.window}
+              minTickGap={38}
+              tick={{fontSize: 12}}
+              tickFormatter={value => tickFmt.format(Number(value))}
+            />
+            <YAxis width={46} domain={[0, yMax]} tick={{fontSize: 12}} />
+            <Tooltip
+              labelFormatter={value => timestamp(new Date(Number(value)).toISOString())}
+              formatter={(value, name) => {
+                if (typeof value !== "number" || !Number.isFinite(value)) return ["No reading", name];
+                const band = aqiBand(value);
+                return [band ? `${formatMetricValue(value)} US AQI · ${band.label}` : `${formatMetricValue(value)} US AQI`, name];
+              }}
+            />
+            {populatedItems.map(item => (
+              <Line
+                key={item.id}
+                type="monotone"
+                dataKey={`c_${item.id}`}
+                name={item.name}
+                stroke={item.color}
+                strokeWidth={2.2}
+                dot={{r: item.samples.length > 60 ? 1.5 : 3}}
+                activeDot={{r: 5}}
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            ))}
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
+      <DataTable series={tableSeries} column={source === "estimated" ? "Estimated AQI" : "Observed AQI"} />
+    </>}
   </section>;
 }
 

@@ -448,6 +448,82 @@
 @media (max-width: 480px) {
   .history-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 }
+.comparison-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.comparison-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+.comparison-pills li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--color-rule);
+  border-radius: 999px;
+  background: var(--color-paper);
+  font-size: .85rem;
+  font-weight: 600;
+}
+.comparison-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; margin-right: 6px; }
+.comparison-pills .comparison-dot { margin-right: 0; }
+.citizen-shell button.comparison-pill-remove {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-ink);
+  font-size: 1rem;
+  line-height: 1;
+}
+.citizen-shell button.comparison-pill-remove:hover { background: var(--color-sage); }
+.comparison-search { display: grid; gap: 4px; margin: 10px 0 8px; max-width: 320px; }
+.comparison-search span { font-size: .82rem; font-weight: 700; color: var(--color-ink); }
+.comparison-search input {
+  min-height: var(--control-target);
+  padding: 6px 10px;
+  border: 1px solid var(--color-muted);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+}
+.comparison-overlap {
+  padding: 8px 12px;
+  border-left: 3px solid var(--color-jade);
+  background: var(--color-paper);
+  border-radius: 0 8px 8px 0;
+}
+.comparison-table-wrap { overflow-x: auto; max-width: 100%; }
+.comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .86rem;
+  font-variant-numeric: tabular-nums;
+}
+.comparison-table caption { text-align: left; font-size: .8rem; color: var(--color-muted); margin-bottom: 6px; }
+.comparison-table th, .comparison-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--color-rule);
+  text-align: left;
+  vertical-align: top;
+}
+.comparison-table thead th {
+  font-family: var(--font-metadata);
+  font-size: .72rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--color-muted);
+  background: var(--color-paper);
+  white-space: nowrap;
+}
+.comparison-table tbody th { white-space: nowrap; font-weight: 700; }
+.comparison-table small { color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; }
 
 @media (max-width: 1130px) {
   .coverage-city-top { align-items: flex-start; flex-direction: column; }
