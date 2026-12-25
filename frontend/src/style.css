@@ -1,7 +1,16 @@
 :root {
+  --color-paper: #faf9f2;
+  --color-surface: #fff;
+  --color-ink: #083e32;
+  --color-muted: #53685f;
+  --color-rule: #cdd5c9;
+  --color-accent: #f26637;
+  --color-sage: #e8eee4;
+  --color-jade: #166052;
+  --color-focus: #1458af;
   font: 16px/1.5 "Source Sans 3", system-ui, sans-serif;
-  color: #182336;
-  background: #f5f4f0;
+  color: var(--color-ink);
+  background: var(--color-paper);
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -20,8 +29,8 @@ header {
   justify-content: space-between;
   align-items: center;
   gap: .75rem;
-  background: white;
-  border-bottom: 1px solid #d4d9df;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-rule);
 }
 form { display: grid; gap: 1rem; }
 dl { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0; }
