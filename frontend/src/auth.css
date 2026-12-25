@@ -75,6 +75,9 @@
 .auth-content label { font-weight: 650; }
 .auth-field-help { margin: 6px 0 0; color: var(--color-muted); font-size: .9rem; }
 .auth-content input { font-weight: 400; }
+.auth-content input[readonly] { background: var(--color-sage); }
+.auth-content .auth-resend { justify-self: start; }
+.auth-session-actions { margin-top: 16px; }
 .auth-content .auth-submit { width: 100%; min-height: 52px; }
 .auth-switch { text-align: center; color: var(--color-muted); }
 .auth-content a { font-weight: 650; }
