@@ -180,7 +180,7 @@ export function CityDetailDrawer({
         <h3 id="map-drawer-title" ref={headingRef} tabIndex={-1}>{city.name}</h3>
         {geography && <p className="city-drawer-geo">{geography}</p>}
       </div>
-      <button type="button" className="button-secondary city-drawer-close" aria-label="Close city details" onClick={onClose}>
+      <button type="button" className="secondary city-drawer-close" aria-label="Close city details" onClick={onClose}>
         Close
       </button>
     </div>
@@ -236,7 +236,7 @@ export function CityDetailDrawer({
 
     <div className="city-drawer-actions">
       {saved !== undefined && (
-        <button type="button" className="button-secondary" disabled={busy} onClick={onToggleFavorite}>
+        <button type="button" className="secondary" disabled={busy} onClick={onToggleFavorite}>
           {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
         </button>
       )}

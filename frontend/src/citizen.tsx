@@ -231,8 +231,8 @@ function MonitoringMap({
         </select>
       </div>
       <div className="map-toolbar-actions">
-        <button type="button" className="button-secondary" onClick={handleReset}>Reset view</button>
-        <button type="button" className="button-secondary" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>
+        <button type="button" className="secondary" onClick={handleReset}>Reset view</button>
+        <button type="button" className="secondary" aria-pressed={expanded} onClick={() => setExpanded(value => !value)}>
           {expanded ? "Collapse map" : "Expand map"}
         </button>
       </div>

@@ -200,7 +200,7 @@ function computeFullBadgeIds(cities: Snapshot[], selected: number | undefined, z
     }
     return full;
   }
-  const cellSize = zoom < 6.8 ? 0.55 : 0.2;
+  const cellSize = zoom < 6.2 ? 1.05 : zoom < 7.2 ? 0.55 : 0.25;
   const occupied = new Set<string>();
   const ranked = cities
     .filter(({city}) => city.latitude !== null && city.longitude !== null)
