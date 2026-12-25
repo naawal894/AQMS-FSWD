@@ -400,6 +400,54 @@
 .civic-status { padding: 4px 8px; border-radius: 20px; background: #edf5f4; }
 .civic-status .civic-dot { flex: 0 0 7px; }
 .civic-metric-value { color: var(--color-ink); }
+.history-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+.history-metrics { display: flex; flex-wrap: wrap; gap: 6px; }
+.history-metrics button { min-height: var(--control-target); padding: 6px 12px; font-size: .85rem; }
+.history-metrics button[aria-pressed="true"] {
+  background: var(--color-ink);
+  color: var(--color-surface);
+  border-color: var(--color-ink);
+}
+.history-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px;
+  margin: 4px 0;
+}
+.history-stat-card {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+  background: var(--color-paper);
+  min-width: 0;
+}
+.history-stat-label {
+  font-family: var(--font-metadata);
+  font-size: .72rem;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--color-muted);
+}
+.history-stat-value {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.history-stat-time { font-size: .88rem; }
+.history-stat-card small { font-size: .74rem; color: var(--color-muted); }
+@media (max-width: 480px) {
+  .history-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+}
 
 @media (max-width: 1130px) {
   .coverage-city-top { align-items: flex-start; flex-direction: column; }
