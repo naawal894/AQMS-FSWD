@@ -119,10 +119,11 @@ export function CityDetailDrawer({
   api,
   revision,
   saved,
-  busy,
+  busy = false,
   onToggleFavorite,
   onClose,
   onNavigate,
+  customActions,
 }: {
   snapshot: Snapshot;
   region?: string;
@@ -130,10 +131,11 @@ export function CityDetailDrawer({
   api: RequestApi;
   revision: number;
   saved?: boolean;
-  busy: boolean;
-  onToggleFavorite: () => void;
+  busy?: boolean;
+  onToggleFavorite?: () => void;
   onClose: () => void;
-  onNavigate: (path: DrawerRoute, city: number) => void;
+  onNavigate?: (path: DrawerRoute, city: number) => void;
+  customActions?: {label: string; href: string; onClick: () => void}[];
 }) {
   const {city} = snapshot;
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -235,15 +237,29 @@ export function CityDetailDrawer({
     </section>
 
     <div className="city-drawer-actions">
-      {saved !== undefined && (
-        <button type="button" className="secondary" disabled={busy} onClick={onToggleFavorite}>
-          {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
-        </button>
+      {customActions ? (
+        customActions.map(action => (
+          <a key={action.href + action.label} href={action.href} onClick={event => linkClick(event, action.onClick)}>
+            {action.label}
+          </a>
+        ))
+      ) : (
+        <>
+          {saved !== undefined && onToggleFavorite && (
+            <button type="button" className="secondary" disabled={busy} onClick={onToggleFavorite}>
+              {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
+            </button>
+          )}
+          {onNavigate && (
+            <>
+              <a href={`/monitor?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/monitor", city.id))}>Full analytics</a>
+              <a href={`/compare?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/compare", city.id))}>Compare</a>
+              <a href={`/alerts?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/alerts", city.id))}>Set an alert</a>
+              <a href={`/reports?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/reports", city.id))}>Report an incident</a>
+            </>
+          )}
+        </>
       )}
-      <a href={`/monitor?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/monitor", city.id))}>Full analytics</a>
-      <a href={`/compare?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/compare", city.id))}>Compare</a>
-      <a href={`/alerts?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/alerts", city.id))}>Set an alert</a>
-      <a href={`/reports?city=${city.id}`} onClick={event => linkClick(event, () => onNavigate("/reports", city.id))}>Report an incident</a>
     </div>
   </aside>;
 }
