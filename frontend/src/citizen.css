@@ -166,6 +166,7 @@
 .civic-table caption { text-align: left; font-weight: 650; margin-bottom: 8px; color: var(--color-muted); font-size: .9rem; }
 .civic-table th, .civic-table td { padding: 12px 10px; border-bottom: 1px solid var(--color-rule); vertical-align: middle; }
 .civic-table th { font-size: .86rem; font-weight: 700; color: var(--color-muted); background: #f8f9fa; }
+.civic-city-button { overflow-wrap: normal; text-align: start; }
 .civic-table td.num, .civic-table th.num { text-align: right; }
 .civic-status { display: inline-flex; align-items: center; gap: 6px; font-weight: 650; text-transform: capitalize; }
 .civic-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: #49576a; }

@@ -990,7 +990,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
                 const band = reading ? aqiBand(reading.aqi) : undefined;
                 return <tr key={item.city.id} style={item.city.id === selectedCityId ? {background: "#eceef1"} : undefined}>
                   <td>
-                    <button type="button" className="secondary" style={{minHeight: 34, padding: "4px 10px"}}
+                    <button type="button" className="secondary civic-city-button"
                       onClick={() => setSelectedCityId(item.city.id)}>
                       {item.city.name}
                     </button>
