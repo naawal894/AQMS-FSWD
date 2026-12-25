@@ -7,8 +7,9 @@ from sqlalchemy import and_, func, or_, select
 
 from app.api_auth import CurrentUser, Database, require_role
 from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE
+from app.city_catalogue import CATALOGUE
 from app.geography_scope import accessible_city_query
-from app.models import AQIReading, City, FavoriteCity, Forecast, ForecastRun, User
+from app.models import AQIReading, City, FavoriteCity, Forecast, ForecastRun, Province, Region, User
 
 router = APIRouter(tags=["Monitoring"])
 
@@ -46,6 +47,18 @@ class CitySnapshot(BaseModel):
     display_kind: Literal["station", "estimate", "unavailable"]
 
 
+class CatalogueReview(BaseModel):
+    provider_id: int
+    name: str
+    province: str
+    reason: str
+
+
+class CatalogueMetadata(BaseModel):
+    aliases: dict[int, list[str]]
+    pending: list[CatalogueReview]
+
+
 def city_scope(user: User):
     try:
         return accessible_city_query(user)
@@ -62,6 +75,26 @@ def scoped_city(db: Database, user: CurrentUser, city_id: int) -> City:
 
 def utc_timestamp(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+@router.get("/catalogue", response_model=CatalogueMetadata)
+def catalogue_metadata(db: Database, user: CurrentUser):
+    scoped = city_scope(user).join(Province, Region.province_id == Province.id).with_only_columns(
+        City.id, Province.name, Region.name, City.name
+    )
+    scoped_ids = {(province, region, name): city_id for city_id, province, region, name in db.execute(scoped)}
+    aliases: dict[int, list[str]] = {}
+    pending = []
+    for entry in CATALOGUE:
+        if entry.status == "pending":
+            if user.role in {"citizen", "super_admin"}:
+                pending.append({"provider_id": entry.provider_id, "name": entry.provider_name,
+                                "province": entry.province, "reason": entry.note})
+        elif entry.provider_name and entry.provider_name != entry.city:
+            city_id = scoped_ids.get(entry.locality)
+            if city_id is not None:
+                aliases.setdefault(city_id, []).append(entry.provider_name)
+    return {"aliases": aliases, "pending": pending}
 
 
 @router.get("/cities", response_model=list[CitySnapshot])

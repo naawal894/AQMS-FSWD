@@ -114,3 +114,28 @@ def test_cams_keeps_completed_batches_when_rate_limited(api, monkeypatch):
     assert calls == [31.5204, 33.5651]
     with sessions() as db:
         assert db.scalars(select(AQIReading.city_id)).all() == [1]
+
+
+def test_catalogue_metadata_and_new_city_follow_geographic_scope(api):
+    from test_api_access import set_role
+
+    client, engine = api
+    sessions = sessionmaker(engine)
+    with sessions.begin() as db:
+        db.add(Region(id=4, name="Multan Division", province_id=1))
+        db.flush()
+        db.add(City(id=4, name="Vehari", region_id=4))
+    citizen_id, headers = register_and_login(client, "directory@example.com")
+    metadata = client.get("/api/v1/catalogue", headers=headers).json()
+    assert metadata["aliases"]["4"] == ["Vihari"]
+    assert len(metadata["pending"]) == 7
+    assert all(set(row) == {"provider_id", "name", "province", "reason"} for row in metadata["pending"])
+
+    set_role(engine, citizen_id, "regional_officer", region=1)
+    assert client.get("/api/v1/catalogue", headers=headers).json() == {"aliases": {}, "pending": []}
+    assert client.get("/api/v1/cities/4/history", headers=headers).status_code == 404
+    assert client.get("/api/v1/cities/4/forecast", headers=headers).status_code == 404
+
+    set_role(engine, citizen_id, "provincial_admin", province=1)
+    assert client.get("/api/v1/catalogue", headers=headers).json() == {"aliases": {"4": ["Vihari"]}, "pending": []}
+    assert client.get("/api/v1/cities/4/history", headers=headers).status_code == 200
