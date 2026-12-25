@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { ApiError, epoch, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import type { ComparableChange, HistorySeries, MetricKey } from "./analytics/statistics";
 import { CityArtwork } from "./city-artwork";
 import { CityDetailDrawer } from "./city-detail-drawer";
 import { CityDirectory } from "./city-directory";
@@ -293,9 +294,40 @@ function MonitorAqiScale({aqi}: {aqi: number}) {
   </div>;
 }
 
-function ObservationPanel({snapshot, region, province, saved, busy, onSave, navigate}: {
+const GAUGE_ARC_LENGTH = Math.PI * 48;
+
+function MonitorAqiGauge({aqi, color}: {aqi: number; color: string}) {
+  const fraction = Math.min(scaleMax, Math.max(0, aqi)) / scaleMax;
+  const dashOffset = GAUGE_ARC_LENGTH * (1 - fraction);
+  const angle = Math.PI * (1 - fraction);
+  const dotX = 60 + 48 * Math.cos(angle);
+  const dotY = 60 - 48 * Math.sin(angle);
+  return <div className="monitor-gauge" aria-hidden="true">
+    <svg viewBox="0 0 120 68">
+      <path d="M 12 60 A 48 48 0 0 1 108 60" fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="10" strokeLinecap="round" />
+      <path
+        className="monitor-gauge-arc"
+        d="M 12 60 A 48 48 0 0 1 108 60"
+        fill="none"
+        stroke={color}
+        strokeWidth="10"
+        strokeLinecap="round"
+        strokeDasharray={GAUGE_ARC_LENGTH}
+        strokeDashoffset={dashOffset}
+      />
+      <circle cx={dotX} cy={dotY} r="4.5" fill="#fff" stroke="#083e32" strokeWidth="2" />
+    </svg>
+    {aqi > scaleMax && <span>500+ scale</span>}
+  </div>;
+}
+
+function formatDelta(value: number) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+function ObservationPanel({snapshot, region, province, saved, busy, comparableChange, onSave, navigate}: {
   snapshot: Snapshot; region?: string; province?: string; saved?: boolean; busy: boolean;
-  onSave: () => void; navigate: CitizenNavigate;
+  comparableChange?: ComparableChange | null; onSave: () => void; navigate: CitizenNavigate;
 }) {
   const {city} = snapshot;
   const reading = displayedReading(snapshot);
@@ -305,6 +337,7 @@ function ObservationPanel({snapshot, region, province, saved, busy, onSave, navi
   const sourceHref = reading?.source === "WAQI"
     ? reading.station_id ? `https://aqicn.org/station/@${encodeURIComponent(reading.station_id)}/` : "https://aqicn.org/api/"
     : estimate ? "https://open-meteo.com/en/docs/air-quality-api" : "https://hawanama-dashboard.web.app/about/";
+  const gaugeColor = severity ? `color-mix(in srgb, ${severity.color} 72%, white)` : "#7cc7b5";
 
   return <section className="monitor-report" aria-labelledby="city-observation-title">
     <div className="monitor-report-content">
@@ -318,9 +351,19 @@ function ObservationPanel({snapshot, region, province, saved, busy, onSave, navi
         </button>}
       </div>
       {reading ? <>
-        <p className="monitor-aqi"><strong>{reading.aqi}</strong> <span>US AQI</span></p>
+        <div className="monitor-aqi-row">
+          <p className="monitor-aqi"><strong>{reading.aqi}</strong> <span>US AQI</span></p>
+          <MonitorAqiGauge aqi={reading.aqi} color={gaugeColor} />
+        </div>
         {severity && <p className="monitor-category">
           <span aria-hidden="true" style={{color: severity.color}} />{severity.label}
+        </p>}
+        {comparableChange && <p className="monitor-change">
+          <span aria-hidden="true">{comparableChange.delta > 0 ? "▲" : comparableChange.delta < 0 ? "▼" : "•"}</span>
+          <span>
+            {comparableChange.delta > 0 ? "+" : ""}{formatDelta(comparableChange.delta)} US AQI ·{" "}
+            {comparableChange.is24Hour ? "vs 24h earlier" : `vs ${comparableChange.elapsedHours}h earlier`}
+          </span>
         </p>}
         <MonitorAqiScale aqi={reading.aqi} />
         <p className="monitor-provenance">
@@ -391,24 +434,67 @@ function MonitorCityList({cities, selected, regions, onChoose, navigate}: {
   </section>;
 }
 
-function Pollutants({snapshot}: {snapshot: Snapshot}) {
+function Pollutants({
+  snapshot,
+  activeMetric = "aqi",
+  onInspectMetric,
+}: {
+  snapshot: Snapshot;
+  activeMetric?: MetricKey;
+  onInspectMetric?: (metric: MetricKey) => void;
+}) {
   const observation = displayedReading(snapshot);
   if (!observation || snapshot.display_kind === "estimate") return null;
   if (observation.source === "PAQI_HAWANAMA") return <section className="monitor-telemetry">
     <h2>Fine particulate matter</h2>
-    <p>{observation.pm25 === null ? "PM2.5 concentration unavailable." :
-      <><strong>{observation.pm25}</strong> µg/m³ PM2.5</>}</p>
+    {observation.pm25 === null
+      ? <p>PM2.5 concentration unavailable.</p>
+      : <div className="monitor-telemetry-grid">
+          <button
+            type="button"
+            className="telemetry-card"
+            aria-pressed={activeMetric === "pm25"}
+            onClick={() => onInspectMetric?.(activeMetric === "pm25" ? "aqi" : "pm25")}
+          >
+            <span className="telemetry-card-label">PM₂.₅ concentration</span>
+            <strong className="telemetry-card-value">{observation.pm25} <span>µg/m³</span></strong>
+            <small>{activeMetric === "pm25" ? "Showing PM2.5 trend · click for AQI" : "Inspect PM2.5 trend"}</small>
+          </button>
+        </div>}
     <p className="citizen-note">Station-based city average from PAQI Hawanama.</p>
   </section>;
-  const values = [["PM₂.₅", observation.pm25], ["PM₁₀", observation.pm10],
-    ["NO₂", observation.no2], ["CO", observation.co]] as const;
+  const waqiSpecs: {key: Exclude<MetricKey, "aqi">; label: string; rawKey: string; value: number | null}[] = [
+    {key: "pm25", label: "PM₂.₅", rawKey: "pm25", value: observation.pm25},
+    {key: "pm10", label: "PM₁₀", rawKey: "pm10", value: observation.pm10},
+    {key: "no2", label: "NO₂", rawKey: "no2", value: observation.no2},
+    {key: "co", label: "CO", rawKey: "co", value: observation.co},
+  ];
+  const reported = waqiSpecs.filter((item): item is typeof item & {value: number} => item.value !== null);
+  const dominantKey = observation.dominant_pollutant?.toLowerCase().replace(/[^a-z0-9]/g, "");
   return <section className="monitor-telemetry">
     <h2>Pollutants</h2>
     {observation.dominant_pollutant && <p>Dominant pollutant <strong>{observation.dominant_pollutant.toUpperCase()}</strong></p>}
-    {observation.source === "WAQI" && values.some(([, value]) => value !== null)
-      ? <><p className="citizen-note">Pollutant AQI sub-indices</p><dl className="citizen-pollutants">
-        {values.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? "Not reported"}</dd></div>)}
-      </dl></>
+    {observation.source === "WAQI" && reported.length > 0
+      ? <><p className="citizen-note">WAQI pollutant AQI sub-indices. Select a card to inspect its trend.</p>
+        <div className="monitor-telemetry-grid">
+          {reported.map(item => {
+            const isActive = activeMetric === item.key;
+            const isDominant = dominantKey === item.rawKey;
+            return <button
+              type="button"
+              key={item.key}
+              className="telemetry-card"
+              aria-pressed={isActive}
+              onClick={() => onInspectMetric?.(isActive ? "aqi" : item.key)}
+            >
+              <span className="telemetry-card-label">
+                {item.label}{isDominant ? " · Dominant" : ""}
+              </span>
+              <strong className="telemetry-card-value">{item.value} <span>sub-index</span></strong>
+              <small>{isActive ? "Showing trend · click for AQI" : "Inspect trend"}</small>
+            </button>;
+          })}
+        </div></>
       : <p className="citizen-note">No pollutant sub-indices were reported.</p>}
   </section>;
 }
@@ -431,9 +517,19 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const [notice, setNotice] = useState("");
   const [saveError, setSaveError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [monitorMetric, setMonitorMetric] = useState<MetricKey>("aqi");
+  const [monitorChange, setMonitorChange] = useState<{cityId: number; series: HistorySeries; change: ComparableChange | null} | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const cityDetail = useRef<HTMLDivElement>(null);
   const lastMonitorCity = useRef<number>(undefined);
+  const handleAqiChangeSummary = useCallback((info: {cityId: number; series: HistorySeries; change: ComparableChange | null}) => {
+    setMonitorChange(prev =>
+      prev && prev.cityId === info.cityId && prev.series === info.series &&
+      prev.change?.delta === info.change?.delta && prev.change?.elapsedHours === info.change?.elapsedHours &&
+      prev.change?.is24Hour === info.change?.is24Hour && prev.change?.previousTime === info.change?.previousTime
+        ? prev : info
+    );
+  }, []);
   const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit) => {
     try { return await request<T>(path, token, init); }
     catch (error) {
@@ -450,6 +546,14 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const selectedProvince = provinces.data?.find(province => province.id === selectedRegion?.province_id);
   const cityOptions = useMemo(() => catalogue.data?.map(item => item.city) ?? [], [catalogue.data]);
   const saved = selected && favorites.data ? favorites.data.some(city => city.id === selected.city.id) : undefined;
+  const selectedSeries: HistorySeries = selected?.display_kind === "estimate" ? "estimated"
+    : selected?.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed";
+  const matchedChange = selected && monitorChange && monitorChange.cityId === selected.city.id && monitorChange.series === selectedSeries
+    ? monitorChange.change : null;
+
+  useEffect(() => {
+    setMonitorMetric("aqi");
+  }, [selected?.city.id]);
 
   useEffect(() => {
     if (window.location.pathname === "/") {
@@ -573,15 +677,15 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
           {selected ? <div ref={cityDetail} className="monitor-city-detail">
             <ObservationPanel snapshot={selected} region={selectedRegion?.name} province={selectedProvince?.name}
-              saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
+              saved={saved} busy={busy} comparableChange={matchedChange} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
             <div className="monitor-support">
               <div className="monitor-history-column">
                 <Suspense fallback={<p role="status">Loading AQI history.</p>}>
                   <CityHistory city={selected.city} api={api} revision={revision} monitor
-                    initialSeries={selected.display_kind === "estimate" ? "estimated" :
-                      selected.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} key={selected.city.id} />
+                    initialSeries={selectedSeries} selectedMetric={monitorMetric}
+                    onMetricChange={setMonitorMetric} onAqiChangeSummary={handleAqiChangeSummary} key={selected.city.id} />
                 </Suspense>
-                <Pollutants snapshot={selected} />
+                <Pollutants snapshot={selected} activeMetric={monitorMetric} onInspectMetric={setMonitorMetric} />
               </div>
               <MonitorCityList cities={catalogue.data} selected={selected.city} regions={regions.data ?? []}
                 onChoose={openCity} navigate={navigate} />

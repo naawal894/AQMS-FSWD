@@ -9,7 +9,7 @@ import {
   insertGapBreaks,
   summarizeHistory,
 } from "./analytics/statistics";
-import type { HistorySeries, HistorySummary, MetricDefinition, MetricKey } from "./analytics/statistics";
+import type { ComparableChange, HistorySeries, HistorySummary, MetricDefinition, MetricKey } from "./analytics/statistics";
 
 const hourMs = 3_600_000;
 const rangeOptions = [24, 72, 168, 720];
@@ -231,20 +231,47 @@ function HistoryChart({
   </>;
 }
 
-export function CityHistory({city, api, revision, initialSeries = "observed", monitor = false}: {
-  city: Snapshot["city"]; api: RequestApi; revision: number; initialSeries?: HistorySeries; monitor?: boolean;
+export function CityHistory({
+  city,
+  api,
+  revision,
+  initialSeries = "observed",
+  monitor = false,
+  selectedMetric,
+  onMetricChange,
+  onAqiChangeSummary,
+}: {
+  city: Snapshot["city"];
+  api: RequestApi;
+  revision: number;
+  initialSeries?: HistorySeries;
+  monitor?: boolean;
+  selectedMetric?: MetricKey;
+  onMetricChange?: (metric: MetricKey) => void;
+  onAqiChangeSummary?: (info: {cityId: number; series: HistorySeries; change: ComparableChange | null}) => void;
 }) {
   const [hours, setHours] = useState(72);
   const [retry, setRetry] = useState(0);
   const [source, setSource] = useState<HistorySeries>();
-  const [metricKey, setMetricKey] = useState<MetricKey>("aqi");
+  const [internalMetric, setInternalMetric] = useState<MetricKey>("aqi");
   const series = source ?? initialSeries;
   const estimated = series === "estimated";
+  const metricKey = selectedMetric ?? internalMetric;
+  const setMetricKey = (next: MetricKey) => {
+    setInternalMetric(next);
+    onMetricChange?.(next);
+  };
   const history = useResource<Observation[]>(api, `/cities/${city.id}/history?hours=${hours}&series=${series}`, revision + retry);
   const metrics = availableMetrics(history.data ?? [], series);
   const activeMetric = metrics.find(item => item.key === metricKey) ?? metrics[0];
   const samples = hourlySamples(history.data ?? [], activeMetric.key);
   const summary = summarizeHistory(samples, hours, 150);
+  const aqiChange = history.data ? summarizeHistory(hourlySamples(history.data, "aqi"), hours, 150).change : null;
+
+  useEffect(() => {
+    if (!onAqiChangeSummary) return;
+    onAqiChangeSummary({cityId: city.id, series, change: aqiChange});
+  }, [onAqiChangeSummary, city.id, series, aqiChange?.delta, aqiChange?.elapsedHours, aqiChange?.is24Hour, aqiChange?.previousTime]);
   const label = estimated ? "Estimated AQI" : "Observed AQI";
   return <section className={monitor ? "monitor-history" : "citizen-panel"} aria-label={label} aria-busy={history.loading}>
     <div className="citizen-section-heading">
