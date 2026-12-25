@@ -184,7 +184,16 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
           method: "POST",
           body: JSON.stringify({name: name.trim(), email: email.trim(), password}),
         });
-        switchMode("sign-in", "Citizen account created. Sign in with your email and password.");
+        try {
+          const session = await request<{access_token: string}>("/auth/login", undefined, {
+            method: "POST",
+            body: JSON.stringify({email: email.trim(), password}),
+          });
+          sessionStorage.setItem(RETURN_PATH_KEY, "/profile?registered=1");
+          signedIn(session.access_token);
+        } catch {
+          switchMode("sign-in", "Citizen account created. Check your inbox for a verification code, then sign in.");
+        }
         return;
       }
       const session = await request<{access_token: string}>("/auth/login", undefined, {
@@ -268,6 +277,18 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
   const [error, setError] = useState("");
 
   useEffect(() => { setName(profile.name); }, [profile.name]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("registered") !== "1") return;
+    if (!profile.email_verified_at) {
+      setChallengeRequested(true);
+      setNote("Account created. Check your inbox for your 32-character verification code to enable air quality alerts and password recovery.");
+    }
+    params.delete("registered");
+    const nextSearch = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`);
+  }, [profile.email_verified_at]);
 
   const scopeDescription = profile.role === "super_admin"
     ? "National supported coverage"
@@ -362,22 +383,20 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
       ) : (
         <>
           <p className="citizen-note" style={{marginTop: 8}}>
-            Unverified. Verify <strong>{profile.email}</strong> to receive threshold alert emails. Codes expire after 30 minutes (15-minute resend cooldown).
+            Unverified. Verify <strong>{profile.email}</strong> to receive threshold alert emails and enable password recovery. Codes expire after 30 minutes (15-minute resend cooldown).
           </p>
           <div style={{marginTop: 12}}>
             <button type="button" disabled={busy} onClick={() => void requestCode()}>
-              Send verification code
+              {challengeRequested ? "Resend verification code" : "Send verification code"}
             </button>
           </div>
-          {(challengeRequested || code.length > 0) && (
-            <form onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
-              <label>32-character verification code (case-sensitive)
-                <input name="code" value={code} onChange={e => setCode(e.target.value)}
-                  minLength={32} maxLength={32} required placeholder="Paste 32-character code from email" />
-              </label>
-              <button disabled={busy || code.trim().length !== 32}>Verify email</button>
-            </form>
-          )}
+          <form onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
+            <label>32-character verification code (case-sensitive)
+              <input name="code" value={code} onChange={e => setCode(e.target.value)}
+                minLength={32} maxLength={32} required placeholder="Paste 32-character code from email" />
+            </label>
+            <button disabled={busy || code.trim().length !== 32}>Verify email</button>
+          </form>
         </>
       )}
     </section>

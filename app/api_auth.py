@@ -135,12 +135,17 @@ def authenticate(db: Session, email: str, password: str) -> SessionToken:
 
 
 @router.post("/register", response_model=Profile, status_code=201)
-def register(data: Registration, db: Database):
+def register(data: Registration, db: Database, tasks: BackgroundTasks):
+    should_send_code = is_configured()
+    code = token_urlsafe(24) if should_send_code else None
+    now = datetime.now(timezone.utc) if should_send_code else None
     user = User(
         name=data.name,
         email=data.email.lower(),
         password_hash=passwords.hash(data.password),
         role="citizen",
+        email_challenge_hash=sha256(code.encode()).hexdigest() if code else None,
+        email_challenge_at=now,
     )
     db.add(user)
     try:
@@ -148,6 +153,13 @@ def register(data: Registration, db: Database):
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Email is already registered") from None
+    if code is not None:
+        tasks.add_task(
+            deliver,
+            user.email,
+            "Verify your AQMS email",
+            f"Enter this code in AQMS within 30 minutes:\n\n{code}\n",
+        )
     db.refresh(user)
     return user
 
