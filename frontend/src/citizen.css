@@ -524,6 +524,23 @@
 }
 .comparison-table tbody th { white-space: nowrap; font-weight: 700; }
 .comparison-table small { color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; }
+.forecast-summary-grid { margin: 8px 0; }
+.forecast-transitions {
+  margin: 6px 0 10px;
+  padding-left: 18px;
+  font-size: .86rem;
+  color: var(--color-ink);
+}
+.forecast-transitions li { margin-bottom: 3px; }
+.anomaly-insight {
+  margin: 6px 0;
+  padding: 10px 12px;
+  border-left: 3px solid #9b4a10;
+  border-radius: 0 8px 8px 0;
+  background: #fdf4ea;
+  color: #4f2607;
+  font-size: .86rem;
+}
 
 @media (max-width: 1130px) {
   .coverage-city-top { align-items: flex-start; flex-direction: column; }

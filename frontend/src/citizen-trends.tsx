@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
-import { CartesianGrid, Line, LineChart, ReferenceArea, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 import { epoch, timestamp } from "./api";
 import type { Observation, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, useResource } from "./citizen-data";
 import {
   availableMetrics,
   compareCityHistories,
+  detectStatisticalAnomaly,
   hourlySamples,
   insertGapBreaks,
+  persistenceErrorReduction,
+  summarizeForecast,
   summarizeHistory,
 } from "./analytics/statistics";
 import type { ComparableChange, HistorySeries, HistorySummary, HourlySample, MetricDefinition, MetricKey } from "./analytics/statistics";
@@ -34,7 +37,8 @@ type Forecast =
   | {status: "unavailable"; reason: string}
   | {
       status: "predicted"; issued_at: string; last_observed_at: string; version: string;
-      evaluation: {mae: number; rmse: number}; evaluation_origins: number;
+      horizon_hours?: number;
+      evaluation: {mae: number; rmse: number; persistence_mae?: number}; evaluation_origins: number;
       points: {forecast_for: string; predicted_aqi: number}[];
     };
 
@@ -267,7 +271,9 @@ export function CityHistory({
   const activeMetric = metrics.find(item => item.key === metricKey) ?? metrics[0];
   const samples = hourlySamples(history.data ?? [], activeMetric.key);
   const summary = summarizeHistory(samples, hours, 150);
-  const aqiChange = history.data ? summarizeHistory(hourlySamples(history.data, "aqi"), hours, 150).change : null;
+  const aqiSamples = history.data ? hourlySamples(history.data, "aqi") : [];
+  const aqiChange = history.data ? summarizeHistory(aqiSamples, hours, 150).change : null;
+  const anomaly = history.data ? detectStatisticalAnomaly(aqiSamples) : null;
 
   useEffect(() => {
     if (!onAqiChangeSummary) return;
@@ -306,57 +312,191 @@ export function CityHistory({
     {history.error && <p role="alert">Could not load AQI history.{" "}
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
     {history.data && (samples.length
-      ? <HistoryChart cityName={city.name} samples={samples} summary={summary} metric={activeMetric} hours={hours} estimated={estimated} />
+      ? <>
+          {anomaly?.status === "elevated" && (
+            <p className="anomaly-insight" role="status">
+              <strong>Unusual AQI rise:</strong> latest {formatMetricValue(anomaly.latest.value)} US AQI is{" "}
+              {anomaly.zScore.toFixed(1)}σ above the prior 24-hour average ({formatMetricValue(anomaly.baselineMean)} ±{" "}
+              {formatMetricValue(anomaly.baselineStdDev)} across {anomaly.baselineCount} sampled hours).
+              Exploratory statistical note — not a health warning or automated alert.
+            </p>
+          )}
+          <HistoryChart cityName={city.name} samples={samples} summary={summary} metric={activeMetric} hours={hours} estimated={estimated} />
+        </>
       : <p className="citizen-note">No data from {seriesLabels[series]} in this time range.</p>)}
   </section>;
 }
 
-export function CityForecast({city, api, revision}: {city: Snapshot["city"]; api: RequestApi; revision: number}) {
+export function CityForecast({
+  city,
+  api,
+  revision,
+  headlineSource,
+}: {
+  city: Snapshot["city"];
+  api: RequestApi;
+  revision: number;
+  headlineSource?: string;
+}) {
   const [hours, setHours] = useState(24);
   const [retry, setRetry] = useState(0);
   const forecast = useResource<Forecast>(api, `/cities/${city.id}/forecast?hours=${hours}`, revision + retry);
   const run = forecast.data?.status === "predicted" ? forecast.data : undefined;
-  const points = (run?.points ?? []).map(item => ({time: epoch(item.forecast_for), aqi: item.predicted_aqi}))
-    .filter(item => Number.isFinite(item.time) && Number.isFinite(item.aqi))
+  const observedHistory = useResource<Observation[]>(
+    api,
+    run ? `/cities/${city.id}/history?hours=48&series=observed` : null,
+    revision + retry,
+  );
+  const points = (run?.points ?? []).map(item => ({time: epoch(item.forecast_for), predictedAqi: item.predicted_aqi}))
+    .filter(item => Number.isFinite(item.time) && Number.isFinite(item.predictedAqi))
     .sort((first, second) => first.time - second.time);
-  const chartPoints: {time: number; aqi: number | null}[] = [];
+  const observedSamples = observedHistory.data ? hourlySamples(observedHistory.data, "aqi") : [];
+  const forecastSummary = summarizeForecast(points, value => aqiBand(value)?.label ?? "Unknown");
+  const lastObservedMs = run ? epoch(run.last_observed_at) : NaN;
+  const nowMs = Date.now();
+  const separateSource = Boolean(headlineSource && headlineSource !== "WAQI");
+
+  const byTime = new Map<number, {time: number; observedAqi: number | null; predictedAqi: number | null}>();
+  for (const pt of insertGapBreaks(observedSamples)) {
+    const row = byTime.get(pt.time) ?? {time: pt.time, observedAqi: null, predictedAqi: null};
+    row.observedAqi = pt.value;
+    byTime.set(pt.time, row);
+  }
   points.forEach((point, index) => {
     const previous = points[index - 1];
-    if (previous && point.time - previous.time > hourMs) chartPoints.push({time: previous.time + hourMs, aqi: null});
-    chartPoints.push(point);
+    if (previous && point.time - previous.time > hourMs) {
+      const gapTime = previous.time + hourMs;
+      const gapRow = byTime.get(gapTime) ?? {time: gapTime, observedAqi: null, predictedAqi: null};
+      gapRow.predictedAqi = null;
+      byTime.set(gapTime, gapRow);
+    }
+    const row = byTime.get(point.time) ?? {time: point.time, observedAqi: null, predictedAqi: null};
+    row.predictedAqi = point.predictedAqi;
+    byTime.set(point.time, row);
   });
+  const chartRows = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  const minTime = chartRows[0]?.time ?? 0;
+  const maxTime = chartRows[chartRows.length - 1]?.time ?? 0;
+  const maxObserved = observedSamples.reduce((acc, s) => Math.max(acc, s.value), 0);
+  const yMax = Math.max(100, Math.ceil(Math.max(maxObserved, forecastSummary.max ?? 0) * 1.12));
+  const bandAreas = aqiBands.reduce<{y1: number; y2: number; color: string; label: string}[]>((acc, band, index) => {
+    const y1 = index === 0 ? 0 : aqiBands[index - 1].max;
+    if (y1 >= yMax) return acc;
+    acc.push({y1, y2: Math.min(band.max, yMax), color: band.color, label: band.label});
+    return acc;
+  }, []);
+  const reduction = run?.evaluation
+    ? persistenceErrorReduction(run.evaluation.mae, run.evaluation.persistence_mae)
+    : null;
+  const tablePoints: Point[] = points.map(pt => ({time: pt.time, aqi: pt.predictedAqi}));
+
   return <section className="citizen-panel" aria-label="Forecast" aria-busy={forecast.loading}>
     <div className="citizen-section-heading"><h2>Forecast</h2>
       <label className="citizen-range">Horizon<select value={hours} onChange={event => setHours(Number(event.target.value))}>
         <option value={24}>24 hours</option><option value={48}>48 hours</option>
       </select></label>
     </div>
+    {separateSource && (
+      <p className="citizen-note">
+        Forecasts use verified WAQI station history (separate from the current {headlineSource} headline).
+      </p>
+    )}
     {forecast.loading && <p role="status">Loading forecast…</p>}
     {forecast.error && <p role="alert">Couldn’t load the forecast.{" "}
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
-    {forecast.data?.status === "unavailable" && <p className="citizen-note">No recent forecast from verified station history.</p>}
+    {forecast.data?.status === "unavailable" && (
+      <p className="citizen-note">
+        No recent forecast from verified station history. Published forecasts require 240 consecutive hourly WAQI station
+        readings with a latest observation under 3 hours old.
+      </p>
+    )}
     {run && points.length === 0 && <p className="citizen-note">No forecast points are available for this horizon.</p>}
     {run && points.length > 0 && <>
-      <p className="citizen-note">Predicted AQI · Issued {timestamp(run.issued_at)}</p>
-      {points.length < hours && <p className="citizen-note">{points.length} of {hours} hourly forecast points available.</p>}
+      <p className="citizen-note">
+        Solid line: observed WAQI station history. Dashed line: Ridge Regression forecast. Issued {timestamp(run.issued_at)}.
+      </p>
+      <div className="history-summary-grid forecast-summary-grid" role="group" aria-label="Forecast summary">
+        <div className="history-stat-card">
+          <span className="history-stat-label">Predicted peak</span>
+          <strong className="history-stat-value">{forecastSummary.max !== null ? `${formatMetricValue(forecastSummary.max)} US AQI` : "—"}</strong>
+          <small>{forecastSummary.peakTime !== null ? timestamp(new Date(forecastSummary.peakTime).toISOString()) : "—"}</small>
+        </div>
+        <div className="history-stat-card">
+          <span className="history-stat-label">Points available</span>
+          <strong className="history-stat-value">{points.length} of {run.horizon_hours ?? hours}</strong>
+          <small>Remaining future hours</small>
+        </div>
+        <div className="history-stat-card">
+          <span className="history-stat-label">Category changes</span>
+          <strong className="history-stat-value">
+            {forecastSummary.transitions.length > 0
+              ? `${forecastSummary.transitions.length} transition${forecastSummary.transitions.length === 1 ? "" : "s"}`
+              : forecastSummary.initialBand ?? "Steady"}
+          </strong>
+          <small>{forecastSummary.transitions.length > 0 ? "Across forecast horizon" : "Stays in same band"}</small>
+        </div>
+        <div className="history-stat-card">
+          <span className="history-stat-label">Model</span>
+          <strong className="history-stat-value">{run.version}</strong>
+          <small>Issued {timestamp(run.issued_at)}</small>
+        </div>
+      </div>
+      {forecastSummary.transitions.length > 0 && (
+        <ul className="forecast-transitions" aria-label="Predicted category transitions">
+          {forecastSummary.transitions.map(tr => (
+            <li key={tr.time}>
+              <time dateTime={new Date(tr.time).toISOString()}>{timestamp(new Date(tr.time).toISOString())}</time>:{" "}
+              {tr.fromBand} → <strong>{tr.toBand}</strong> ({formatMetricValue(tr.predictedAqi)} AQI)
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="citizen-chart">
         <ResponsiveContainer>
-          <LineChart data={chartPoints} margin={{top: 8, right: 12, bottom: 6, left: 0}}>
+          <LineChart data={chartRows} margin={{top: 8, right: 12, bottom: 6, left: 0}}>
             <CartesianGrid stroke="#d4d9df" vertical={false} />
+            {bandAreas.map(area => (
+              <ReferenceArea key={area.label} y1={area.y1} y2={area.y2} fill={area.color} fillOpacity={0.07} ifOverflow="hidden" />
+            ))}
             <XAxis dataKey="time" type="number" scale="time" domain={["dataMin", "dataMax"]}
               minTickGap={36} tick={{fontSize: 12}} tickFormatter={value => tick.format(Number(value))} />
-            <YAxis width={42} tick={{fontSize: 12}} />
+            <YAxis width={46} domain={[0, yMax]} tick={{fontSize: 12}} />
+            {Number.isFinite(lastObservedMs) && lastObservedMs >= minTime && lastObservedMs <= maxTime && (
+              <ReferenceLine x={lastObservedMs} stroke="#203b5d" strokeDasharray="3 3" label={{value: "Last obs", position: "insideTopLeft", fontSize: 11}} />
+            )}
+            {nowMs >= minTime && nowMs <= maxTime && (
+              <ReferenceLine x={nowMs} stroke="#904319" strokeDasharray="3 3" label={{value: "Now", position: "insideTopRight", fontSize: 11}} />
+            )}
             <Tooltip labelFormatter={value => timestamp(new Date(Number(value)).toISOString())} />
-            <Line dataKey="aqi" name="Predicted AQI" stroke="#624684" strokeWidth={2} strokeDasharray="6 4"
+            <Line dataKey="observedAqi" name="Observed WAQI AQI" stroke="#203b5d" strokeWidth={2.2}
               dot={{r: 2}} connectNulls={false} isAnimationActive={false} />
+            <Line dataKey="predictedAqi" name="Predicted AQI" stroke="#624684" strokeWidth={2.2} strokeDasharray="6 4"
+              dot={{r: 2.5}} connectNulls={false} isAnimationActive={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <DataTable series={[{name: city.name, points, color: "#624684"}]} column="Predicted AQI" />
+      <DataTable series={[{name: city.name, points: tablePoints, color: "#624684"}]} column="Predicted AQI" />
       <details><summary>Forecast method and evaluation</summary>
         <p>Model {run.version} · Last observation {timestamp(run.last_observed_at)}</p>
-        {run.evaluation && <p>MAE {run.evaluation.mae.toFixed(1)} · RMSE {run.evaluation.rmse.toFixed(1)}
-          {" · "}{run.evaluation_origins} evaluation origins</p>}
+        {run.evaluation && (
+          <>
+            <p>
+              MAE {run.evaluation.mae.toFixed(1)} AQI · RMSE {run.evaluation.rmse.toFixed(1)} AQI
+              {typeof run.evaluation.persistence_mae === "number" && Number.isFinite(run.evaluation.persistence_mae)
+                ? <> · Persistence MAE {run.evaluation.persistence_mae.toFixed(1)} AQI</>
+                : null}
+              {" · "}{run.evaluation_origins} evaluation origins
+            </p>
+            <p className="citizen-note">
+              Persistence repeats the last known observation across the horizon.
+              {reduction !== null
+                ? reduction >= 0
+                  ? ` Model error is ${reduction.toFixed(1)}% lower than persistence.`
+                  : ` Model error is ${Math.abs(reduction).toFixed(1)}% higher (worse than persistence).`
+                : null}
+            </p>
+          </>
+        )}
       </details>
     </>}
   </section>;

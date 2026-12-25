@@ -691,7 +691,12 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
                 onChoose={openCity} navigate={navigate} />
             </div>
             <Suspense fallback={<p role="status">Loading forecast.</p>}>
-              <CityForecast city={selected.city} api={api} revision={revision} />
+              <CityForecast
+                city={selected.city}
+                api={api}
+                revision={revision}
+                headlineSource={displayedReading(selected) ? sourceLabel(displayedReading(selected)!.source) : undefined}
+              />
             </Suspense>
           </div> : location.city ? <p className="citizen-notice">That city is unavailable. Choose another city.</p> : null}
         </>}
