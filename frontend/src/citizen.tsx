@@ -4,6 +4,7 @@ import { ApiError, epoch, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
 import { CityArtwork } from "./city-artwork";
+import { CityDetailDrawer } from "./city-detail-drawer";
 import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
 import { CityCards } from "./coverage";
@@ -123,22 +124,47 @@ function defaultMonitorCity(cities: Snapshot[], favorites: City[] | undefined, l
     byReading.find(({reading}) => reading)?.item ?? cities[0];
 }
 
-function MonitoringMap({cities, selected, regions, provinces, navigate}: {
-  cities: Snapshot[]; selected?: number; regions: Region[]; provinces: Province[]; navigate: CitizenNavigate;
+function MonitoringMap({
+  cities,
+  selected,
+  regions,
+  provinces,
+  api,
+  revision,
+  favorites,
+  busy,
+  onToggleFavorite,
+  navigate,
+}: {
+  cities: Snapshot[];
+  selected?: number;
+  regions: Region[];
+  provinces: Province[];
+  api: RequestApi;
+  revision: number;
+  favorites?: City[];
+  busy: boolean;
+  onToggleFavorite: (city: City) => void;
+  navigate: CitizenNavigate;
 }) {
   const [provinceFilter, setProvinceFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | "measured" | "estimate">("all");
   const [resetSignal, setResetSignal] = useState(0);
   const [expanded, setExpanded] = useState(false);
 
+  const selectedSnapshot = cities.find(item => item.city.id === selected);
+  const selectedRegion = regions.find(region => region.id === selectedSnapshot?.city.region_id);
+  const selectedProvinceName = provinces.find(province => province.id === selectedRegion?.province_id)?.name;
+  const isSaved = selectedSnapshot && favorites ? favorites.some(city => city.id === selectedSnapshot.city.id) : undefined;
+
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || selectedSnapshot) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setExpanded(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanded]);
+  }, [expanded, selectedSnapshot]);
 
   const sortedProvinces = useMemo(
     () => provinces.slice().sort((a, b) => a.name.localeCompare(b.name)),
@@ -211,25 +237,39 @@ function MonitoringMap({cities, selected, regions, provinces, navigate}: {
         </button>
       </div>
     </div>
-    <Suspense fallback={<p role="status">Loading city map.</p>}>
-      <CitizenMap
-        cities={visibleCities}
-        selected={selected}
-        onSelect={id => navigate("/map", id)}
-        focusProvince={selectedProvince?.name ?? null}
-        resetSignal={resetSignal}
-        expanded={expanded}
-        suppressPopup
-      />
-    </Suspense>
+    <div className={selectedSnapshot ? "map-workspace has-drawer" : "map-workspace"}>
+      <div className="map-canvas-wrap">
+        <Suspense fallback={<p role="status">Loading city map.</p>}>
+          <CitizenMap
+            cities={visibleCities}
+            selected={selected}
+            onSelect={id => navigate("/map", id)}
+            focusProvince={selectedProvince?.name ?? null}
+            resetSignal={resetSignal}
+            expanded={expanded}
+            suppressPopup
+          />
+        </Suspense>
+      </div>
+      {selectedSnapshot && <CityDetailDrawer
+        snapshot={selectedSnapshot}
+        region={selectedRegion?.name}
+        province={selectedProvinceName}
+        api={api}
+        revision={revision}
+        saved={isSaved}
+        busy={busy}
+        onToggleFavorite={() => onToggleFavorite(selectedSnapshot.city)}
+        onClose={() => navigate("/map")}
+        onNavigate={(path, cityId) => navigate(path, cityId)}
+      />}
+    </div>
     <details><summary>AQI map legend</summary><ul className="citizen-series-key">
       {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
       <li>Dashed outline · Estimate or last measurement</li><li>Hollow marker · No reading</li>
       <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #0f4c3f", borderRadius: 0}} />Administered territory boundary (AJK &amp; Gilgit-Baltistan)</li>
       <li><span style={{backgroundColor: "transparent", borderBottom: "2px dashed #8c4a27", borderRadius: 0}} />Disputed boundary / Line of Control</li>
     </ul></details>
-    {selected && <p><a href={href("/monitor", selected)}
-      onClick={event => navigateLink(event, () => navigate("/monitor", selected))}>View selected city’s air quality</a></p>}
     <CityCards cities={visibleCities} selected={selected} onSelect={id => navigate("/map", id)} />
   </section>;
 }
@@ -527,7 +567,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
         {monitoring && catalogue.data?.length === 0 && <p className="citizen-panel">No cities are available.</p>}
         {notice && <p className="citizen-notice" role="status">{notice}</p>}
         {saveError && <p className="citizen-notice" role="alert">{saveError}</p>}
-        {location.allowed && (location.path === "/monitor" || location.path === "/favorites" || location.path === "/catalogue") && favorites.error &&
+        {location.allowed && (location.path === "/monitor" || location.path === "/map" || location.path === "/favorites" || location.path === "/catalogue") && favorites.error &&
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
@@ -556,7 +596,9 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           detailPath="/monitor" revision={revision} favorites={{cities: favorites.data, busy, toggle: toggleFavorite}} />}
         {location.allowed && location.path === "/map" && Boolean(catalogue.data?.length) && <MonitoringMap
           cities={catalogue.data!} selected={selected?.city.id} regions={regions.data ?? []}
-          provinces={provinces.data ?? []} navigate={navigate} />}
+          provinces={provinces.data ?? []} api={api} revision={revision}
+          favorites={favorites.data} busy={busy} onToggleFavorite={city => void toggleFavorite(city)}
+          navigate={navigate} />}
         {location.allowed && location.path === "/compare" && Boolean(cityOptions.length) && <Suspense fallback={<p role="status">Loading comparison…</p>}>
           <CityComparison key={location.city} api={api} cityOptions={cityOptions} regions={regions.data} initialCityId={location.city} />
         </Suspense>}

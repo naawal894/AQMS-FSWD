@@ -216,6 +216,64 @@
 }
 .map-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .map-toolbar-actions button { min-height: var(--control-target); }
+.map-workspace { display: grid; gap: 14px; align-items: start; min-width: 0; }
+.map-canvas-wrap { min-width: 0; }
+.city-drawer {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 16px;
+  border: 1px solid var(--color-rule);
+  border-radius: 14px;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: 0 8px 24px rgba(8, 62, 50, 0.08);
+}
+.city-drawer-head { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.city-drawer-head h3 { margin: 0; font-size: 1.35rem; line-height: 1.15; }
+.city-drawer-geo { margin: 2px 0 0; font-size: .85rem; color: var(--color-muted); }
+.city-drawer-close { min-height: var(--control-target); flex-shrink: 0; }
+.city-drawer-reading { display: grid; gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--color-rule); }
+.city-drawer-aqi { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+.city-drawer-aqi strong { font-size: 2.2rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.city-drawer-aqi span { font-size: .78rem; color: var(--color-muted); font-family: var(--font-metadata); }
+.city-drawer-band { display: inline-flex; align-items: center; gap: 6px; margin: 2px 0 0; font-size: .88rem; font-weight: 700; }
+.city-drawer-band span { width: 10px; height: 10px; border-radius: 999px; flex-shrink: 0; }
+.city-drawer-provenance, .city-drawer-time { margin: 0; font-size: .82rem; color: var(--color-muted); }
+.city-drawer-provenance strong { color: var(--color-ink); }
+.city-drawer-section { display: grid; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--color-rule); }
+.city-drawer-section h4 { margin: 0; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; color: var(--color-muted); font-family: var(--font-metadata); }
+.city-drawer-sparkline { display: grid; gap: 4px; padding: 8px; border-radius: 10px; background: var(--color-paper); border: 1px solid var(--color-rule); }
+.city-drawer-sparkline svg { width: 100%; height: 64px; display: block; }
+.city-drawer-sparkline-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin: 0; font-size: .74rem; color: var(--color-muted); font-family: var(--font-metadata); font-variant-numeric: tabular-nums; }
+.city-drawer-pm { margin: 0; font-size: .95rem; }
+.city-drawer-pollutants { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
+.city-drawer-pollutants div { display: flex; justify-content: space-between; gap: 6px; padding: 4px 8px; border-radius: 8px; background: var(--color-paper); font-size: .82rem; }
+.city-drawer-pollutants dt { color: var(--color-muted); font-weight: 600; }
+.city-drawer-pollutants dd { margin: 0; font-family: var(--font-metadata); font-weight: 700; font-variant-numeric: tabular-nums; }
+.city-drawer-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.city-drawer-actions button { min-height: var(--control-target); }
+.city-drawer-actions a { display: inline-flex; align-items: center; min-height: var(--control-target); font-size: .88rem; font-weight: 650; }
+@media (min-width: 920px) {
+  .map-workspace.has-drawer { grid-template-columns: minmax(0, 1fr) 360px; }
+  .city-drawer { max-height: 620px; overflow-y: auto; }
+}
+@media (max-width: 919px) {
+  .city-drawer { padding-top: 22px; border-radius: 18px 18px 14px 14px; }
+  .city-drawer::before {
+    content: "";
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 40px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--color-rule);
+  }
+}
 .leaflet-marker-icon.aqi-marker {
   background: transparent;
   border: 0;
