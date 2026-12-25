@@ -10,21 +10,22 @@ type PortalHeaderProps = {
   navigationLabel: string;
   menuOpen: boolean;
   onMenuChange: (open: boolean) => void;
-  scope?: string;
-  children: ReactNode;
+  scope: string;
+  primaryNav: ReactNode;
+  secondaryNav: ReactNode;
 };
 
 export function PortalHeader({
-  homeHref, onHome, accountName, onSignOut, navigationLabel, menuOpen, onMenuChange, scope, children,
+  homeHref, onHome, accountName, onSignOut, navigationLabel, menuOpen, onMenuChange, scope, primaryNav, secondaryNav,
 }: PortalHeaderProps) {
   const navigationId = useId();
   const menuButton = useRef<HTMLButtonElement>(null);
 
   return <header className="portal-header">
     <div className="citizen-topbar">
-      <div className="civic-inline-actions">
+      <div className="portal-identity">
         <a href={homeHref} className="citizen-brand" onClick={onHome}><BrandMark />AQMS</a>
-        {scope && <span className="civic-role-badge">{scope}</span>}
+        <span className="portal-scope">{scope}</span>
       </div>
       <div className="citizen-session">
         <span>{accountName}</span>
@@ -39,7 +40,10 @@ export function PortalHeader({
         onMenuChange(false);
         menuButton.current?.focus();
       }}>
-      {children}
+      <div className="portal-nav-inner">
+        <ul aria-label="Monitoring">{primaryNav}</ul>
+        <ul aria-label="Workspace" className="portal-nav-secondary">{secondaryNav}</ul>
+      </div>
     </nav>
   </header>;
 }

@@ -288,16 +288,17 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const monitoring = location.allowed && (location.path === "/monitor" || location.path === "/map" || location.path === "/compare");
   const workflow = location.allowed && (location.path === "/alerts" || location.path === "/reports" || location.path === "/feedback" || location.path === "/profile");
   const workflowNeedsCities = location.path === "/reports" || location.path === "/alerts";
-  const navigation = <ul>{(Object.entries(pages) as [CitizenPath, string][]).map(([path, label]) =>
+  const primaryPages: readonly CitizenPath[] = ["/monitor", "/map", "/compare", "/favorites"];
+  const renderNavigation = (paths: readonly CitizenPath[]) => paths.map(path =>
     <li key={path}><a href={path} aria-current={location.allowed && location.path === path ? "page" : undefined}
-      onClick={event => navigateLink(event, () => navigate(path))}>{label}</a></li>)}</ul>;
+      onClick={event => navigateLink(event, () => navigate(path))}>{pages[path]}</a></li>);
+  const workspacePages = (Object.keys(pages) as CitizenPath[]).filter(path => !primaryPages.includes(path));
   return <div className="citizen-shell">
     <a className="citizen-skip" href="#citizen-main">Skip to content</a>
     <PortalHeader homeHref="/monitor" onHome={event => navigateLink(event, () => navigate("/monitor"))}
       accountName={profile.name} onSignOut={onSignOut} navigationLabel="Citizen navigation"
-      menuOpen={menuOpen} onMenuChange={setMenuOpen}>
-      {navigation}
-    </PortalHeader>
+      menuOpen={menuOpen} onMenuChange={setMenuOpen} scope="Citizen portal"
+      primaryNav={renderNavigation(primaryPages)} secondaryNav={renderNavigation(workspacePages)} />
     <div className="citizen-layout">
       <main className="citizen-main" id="citizen-main" tabIndex={-1}>
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>

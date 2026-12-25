@@ -1107,8 +1107,8 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     return roleText;
   }, [profile.role, regions.data, provinces.data]);
 
-  const navList = <ul>
-    {navItems.map(([path, label]) => {
+  const isMonitoringPath = (path: string) => ["/region", "/province", "/admin", "/map", "/compare"].includes(path);
+  const renderNavigation = (items: typeof navItems) => items.map(([path, label]) => {
       const targetHref = path === landingPathname ? landing : path;
       return (
         <li key={path}>
@@ -1118,8 +1118,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
           </a>
         </li>
       );
-    })}
-  </ul>;
+    });
 
   const cities = catalogue.data ?? [];
   const regionList = regions.data ?? [];
@@ -1129,16 +1128,13 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     <a className="citizen-skip" href="#staff-main">Skip to content</a>
     <PortalHeader homeHref={landing} onHome={event => navClick(event, () => navigate(landing))}
       accountName={profile.name} onSignOut={onSignOut} navigationLabel="Portal navigation"
-      menuOpen={menuOpen} onMenuChange={setMenuOpen} scope={scopeBadge}>
-      {navList}
-    </PortalHeader>
+      menuOpen={menuOpen} onMenuChange={setMenuOpen} scope={scopeBadge}
+      primaryNav={renderNavigation(navItems.filter(([path]) => isMonitoringPath(path)))}
+      secondaryNav={renderNavigation(navItems.filter(([path]) => !isMonitoringPath(path)))} />
     <div className="citizen-layout">
       <main className="citizen-main" id="staff-main" tabIndex={-1}>
         <div className="citizen-page-heading">
-          <div>
-            <p className="civic-role-badge">{scopeBadge}</p>
-            <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
-          </div>
+          <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
           <button type="button" className="secondary" disabled={catalogue.loading} onClick={() => setRevision(v => v + 1)}>
             Refresh data
           </button>
