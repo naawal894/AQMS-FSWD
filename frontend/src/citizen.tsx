@@ -1,11 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { ApiError, request, timestamp } from "./api";
+import { ApiError, epoch, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
 import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
-import { CityCards, CoverageHero } from "./coverage";
+import { CityCards } from "./coverage";
 import "./citizen.css";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
@@ -52,13 +52,13 @@ function CityPicker({cities, regions, selected, onChoose}: {
   cities: City[]; regions: Region[]; selected?: City; onChoose: (city: number) => void;
 }) {
   const id = useId();
-  const [query, setQuery] = useState(selected?.name ?? "");
+  const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const results = cities.filter(city => city.name.toLowerCase().includes(query.trim().toLowerCase()));
   const itemId = (index: number) => id + "-city-" + index;
   function choose(city: City) {
-    setQuery(city.name);
+    setQuery("");
     setOpen(false);
     setActive(-1);
     onChoose(city.id);
@@ -66,18 +66,22 @@ function CityPicker({cities, regions, selected, onChoose}: {
   function close() {
     setOpen(false);
     setActive(-1);
-    setQuery(selected?.name ?? "");
+    setQuery("");
   }
-  useEffect(() => { setQuery(selected?.name ?? ""); }, [selected?.id, selected?.name]);
+  useEffect(() => {
+    setQuery("");
+    setOpen(false);
+    setActive(-1);
+  }, [selected?.id]);
   useEffect(() => {
     if (open && active >= 0) document.getElementById(itemId(active))?.scrollIntoView({block: "nearest"});
   }, [active, id, open]);
   return <div className="city-picker">
     <label htmlFor={id}>Choose a city</label>
-    <input id={id} type="search" role="combobox" autoComplete="off" value={query}
+    <input id={id} type="search" role="combobox" autoComplete="off" value={query} placeholder={selected?.name}
       aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id + "-results" : undefined}
       aria-activedescendant={open && results[active] ? itemId(active) : undefined}
-      onFocus={event => { event.currentTarget.select(); setOpen(true); }}
+      onFocus={() => setOpen(true)}
       onBlur={close}
       onChange={event => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
       onKeyDown={event => {
@@ -103,6 +107,18 @@ function CityPicker({cities, regions, selected, onChoose}: {
       {results.length === 0 && <p className="citizen-note" role="status">No matching cities.</p>}
     </div>}
   </div>;
+}
+
+function defaultMonitorCity(cities: Snapshot[], favorites: City[] | undefined, lastCity: number | undefined) {
+  const remembered = cities.find(item => item.city.id === lastCity);
+  if (remembered) return remembered;
+  const saved = new Set(favorites?.map(city => city.id));
+  const byReading = cities.map(item => ({item, reading: displayedReading(item)})).sort((a, b) =>
+    (b.reading ? epoch(b.reading.recorded_at) : 0) - (a.reading ? epoch(a.reading.recorded_at) : 0)
+  );
+  return byReading.find(({item}) => saved.has(item.city.id))?.item ??
+    byReading.find(({item}) => item.freshness === "recent" && item.display_kind === "station")?.item ??
+    byReading.find(({reading}) => reading)?.item ?? cities[0];
 }
 
 function MonitoringMap({cities, selected, navigate}: {
@@ -212,6 +228,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const [menuOpen, setMenuOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const cityDetail = useRef<HTMLDivElement>(null);
+  const lastMonitorCity = useRef<number>(undefined);
   const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit) => {
     try { return await request<T>(path, token, init); }
     catch (error) {
@@ -236,6 +253,20 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     return () => window.removeEventListener("popstate", changed);
   }, []);
 
+  useEffect(() => {
+    if (!location.allowed || location.path !== "/monitor") return;
+    if (selected) {
+      lastMonitorCity.current = selected.city.id;
+      return;
+    }
+    if (location.city !== undefined || favorites.loading || !catalogue.data?.length) return;
+    const initial = defaultMonitorCity(catalogue.data, favorites.data, lastMonitorCity.current);
+    const target = new URL(window.location.href);
+    target.searchParams.set("city", String(initial.city.id));
+    window.history.replaceState(window.history.state, "", target);
+    setLocation(readLocation());
+  }, [catalogue.data, favorites.data, favorites.loading, location.allowed, location.city, location.path, selected]);
+
   const pageTitle = location.allowed ? pages[location.path] : "Access denied";
   useEffect(() => { document.title = `${pageTitle} · AQMS`; }, [pageTitle]);
 
@@ -255,7 +286,6 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     navigate("/monitor", id);
     requestAnimationFrame(() => {
       cityDetail.current?.focus({preventScroll: true});
-      cityDetail.current?.scrollIntoView({block: "start"});
     });
   }
 
@@ -303,11 +333,12 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     <div className="citizen-layout">
       <main className="citizen-main" id="citizen-main" tabIndex={-1}>
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
-          {location.allowed && location.path === "/monitor" && <div className="coverage-page-tools">
+          {location.allowed && location.path === "/monitor" && <div className="monitor-controls">
             {!catalogue.error && <button type="button" className="secondary" disabled={catalogue.loading}
               onClick={() => setRevision(value => value + 1)}>Refresh data</button>}
             {cityOptions.length > 0 && <CityPicker cities={cityOptions} regions={regions.data ?? []}
               selected={selected?.city} onChoose={openCity} />}
+            <a href="/catalogue" onClick={event => navigateLink(event, () => navigate("/catalogue"))}>All cities</a>
           </div>}
         </div>
         {!location.allowed && (
@@ -333,15 +364,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
-          <CoverageHero cities={catalogue.data} selected={selected?.city.id} onSelect={openCity} />
-          <section className="coverage-city-section" aria-labelledby="coverage-cities-title">
-            <div className="citizen-section-heading">
-              <h2 id="coverage-cities-title">Monitored cities</h2>
-              <a href={href("/map", selected?.city.id)} onClick={event => navigateLink(event, () => navigate("/map", selected?.city.id))}>Open map</a>
-            </div>
-            <CityCards cities={catalogue.data} selected={selected?.city.id} onSelect={openCity} />
-          </section>
-          {selected ? <div ref={cityDetail} tabIndex={-1} className="coverage-city-detail">
+          {selected ? <div ref={cityDetail} tabIndex={-1} className="monitor-city-detail">
             <ObservationPanel snapshot={selected} region={regions.data?.find(region => region.id === selected.city.region_id)?.name}
               saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
             <div className="citizen-primary-grid">
