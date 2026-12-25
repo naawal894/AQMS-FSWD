@@ -1,6 +1,6 @@
 """Shared storage for city-level AQI series without a single station identity."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -11,6 +11,22 @@ from app.models import AQIReading
 CURRENT_MAX_AGE = timedelta(hours=3)
 CAMS_SOURCE = "OPEN_METEO_CAMS"
 HAWANAMA_SOURCE = "PAQI_HAWANAMA"
+FORECAST_HISTORY_HOURS = 96 + 3 * 48  # Initial training window and three evaluation holdouts.
+
+
+def hourly_tail(timestamps):
+    """Return consecutive UTC hours ending at the most recent available bucket."""
+    hours = {
+        (t.astimezone(timezone.utc) if t.tzinfo else t.replace(tzinfo=timezone.utc))
+        .replace(minute=0, second=0, microsecond=0)
+        for t in timestamps
+    }
+    if not hours:
+        return []
+    tail = [max(hours)]
+    while tail[-1] - timedelta(hours=1) in hours:
+        tail.append(tail[-1] - timedelta(hours=1))
+    return tail[::-1]
 
 
 def store_city_readings(records: list[dict]) -> None:

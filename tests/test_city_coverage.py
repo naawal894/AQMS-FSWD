@@ -148,7 +148,10 @@ def test_forecast_endpoint_serves_cams_forecast_run_with_source(api, monkeypatch
     sessions = sessionmaker(engine)
     monkeypatch.setattr(forecast_job, "SessionLocal", sessions)
     _, headers = register_and_login(client, "cams-forecast@example.com")
-    assert client.get("/api/v1/cities/2/forecast", headers=headers).json()["status"] == "unavailable"
+    url = "/api/v1/cities/2/forecast"
+    missing = client.get(url, headers=headers).json()
+    assert missing["status"] == "unavailable"
+    assert missing["history_hours"] == 0 and missing["source"] is None
     latest = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     with sessions.begin() as db:
         for index in range(240):
@@ -158,6 +161,9 @@ def test_forecast_endpoint_serves_cams_forecast_run_with_source(api, monkeypatch
                 aqi=80 + index % 18,
                 source=aqi_provider_data.CAMS_SOURCE,
             ))
+    ready = client.get(url, headers=headers).json()
+    assert ready["history_hours"] == ready["required_hours"] == 240
+    assert "worker" in ready["reason"]
     forecast_job.publish_forecasts()
     response = client.get("/api/v1/cities/2/forecast?hours=24", headers=headers)
     assert response.status_code == 200

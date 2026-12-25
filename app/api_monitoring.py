@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, or_, select
 
 from app.api_auth import CurrentUser, Database, require_role
-from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE
+from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE, FORECAST_HISTORY_HOURS, hourly_tail
 from app.city_catalogue import CATALOGUE
 from app.geography_scope import accessible_city_query
 from app.models import AQIReading, City, FavoriteCity, Forecast, ForecastRun, Province, Region, User
@@ -220,7 +220,33 @@ def forecast(city_id: int, db: Database, user: CurrentUser, hours: Literal["24",
         if run is not None:
             break
     if run is None:
-        return {"status": "unavailable", "reason": "No recent forecast from 240h hourly history"}
+        sources = {HAWANAMA_SOURCE: [], CAMS_SOURCE: []}
+        if city.waqi_station_id:
+            sources["WAQI"] = []
+        for source, station, stamp in db.execute(
+            select(AQIReading.source, AQIReading.station_id, AQIReading.recorded_at).where(
+                AQIReading.city_id == city.id,
+                AQIReading.recorded_at.between(now - timedelta(days=60), now),
+                AQIReading.source.in_(sources.keys()),
+                AQIReading.aqi >= 0,
+            )
+        ):
+            if station == (city.waqi_station_id if source == "WAQI" else None):
+                sources[source].append(stamp)
+        tails = {source: hourly_tail(times) for source, times in sources.items()}
+        recent = {key: tail for key, tail in tails.items() if tail and now - tail[-1] <= CURRENT_MAX_AGE}
+        best = max(recent or tails, key=lambda key: len(tails[key]))
+        history = tails[best]
+        if not history:
+            reason = "No hourly history is available yet."
+        elif not recent:
+            reason = "The latest available history is over three hours old."
+        elif len(history) < FORECAST_HISTORY_HOURS:
+            reason = f"The longest recent series has {len(history)} consecutive hours. Training needs 10 days without gaps."
+        else:
+            reason = "History is ready. The forecast worker has not published a new run yet."
+        return {"status": "unavailable", "reason": reason, "source": best if history else None,
+                "history_hours": len(history), "required_hours": FORECAST_HISTORY_HOURS}
     points = db.execute(select(Forecast.forecast_for, Forecast.predicted_aqi).where(
         Forecast.run_id == run.id,
         Forecast.forecast_for > now,

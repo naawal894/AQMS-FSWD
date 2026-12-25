@@ -5,11 +5,11 @@ from datetime import datetime, timedelta, timezone
 from os import getenv
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import SessionLocal
-from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, store_city_readings
+from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, FORECAST_HISTORY_HOURS, hourly_tail, store_city_readings
 from app.models import AQIReading, City
 from app.waqi_storage import safe_number
 
@@ -88,28 +88,35 @@ def parse_hourly_estimates(payload: object, city: City, fetched_at: datetime) ->
 def backfill_cams_history(
     past_days: int = 14,
     *,
-    min_hours: int = 240,
+    min_hours: int = FORECAST_HISTORY_HOURS,
     transport: httpx.BaseTransport | None = None,
 ) -> int:
     """Backfill past-only hourly CAMS estimates for cities lacking enough history."""
     if getenv("AQMS_MODEL_ESTIMATES", "true").strip().lower() in {"0", "false", "no"}:
         return 0
-    cutoff = datetime.now(timezone.utc) - timedelta(days=past_days)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=past_days)
     with SessionLocal() as db:
         cities = db.scalars(select(City).where(
             City.latitude.is_not(None), City.longitude.is_not(None),
             City.latitude.between(23, 38), City.longitude.between(60, 78),
         ).order_by(City.id)).all()
-        counts = dict(db.execute(
-            select(AQIReading.city_id, func.count(AQIReading.id))
-            .where(
+        hours = {city.id: [] for city in cities}
+        for city_id, stamp in db.execute(
+            select(AQIReading.city_id, AQIReading.recorded_at).where(
                 AQIReading.source == CAMS_SOURCE,
                 AQIReading.station_id.is_(None),
-                AQIReading.recorded_at >= cutoff,
+                AQIReading.city_id.in_(hours.keys()),
+                AQIReading.aqi >= 0,
+                AQIReading.recorded_at.between(cutoff, now),
             )
-            .group_by(AQIReading.city_id)
-        ).all())
-    targets = [city for city in cities if counts.get(city.id, 0) < min_hours]
+        ):
+            hours[city_id].append(stamp)
+    def ready(city_id):
+        tail = hourly_tail(hours[city_id])
+        return bool(tail) and len(tail) >= min_hours and now - tail[-1] <= CURRENT_MAX_AGE
+
+    targets = [city for city in cities if not ready(city.id)]
     if not targets:
         return 0
 
@@ -149,7 +156,9 @@ def backfill_cams_history(
                 parsed = parse_hourly_estimates(result, city, fetched_at)
                 if parsed:
                     records.extend(parsed)
-                    covered.add(city.id)
+                    hours[city.id].extend(row["recorded_at"] for row in parsed)
+                    if ready(city.id):
+                        covered.add(city.id)
     store_city_readings(records)
     logger.info("Backfilled %d past hourly CAMS rows across %d of %d cities", len(records), len(covered), len(targets))
     return len(targets) - len(covered)

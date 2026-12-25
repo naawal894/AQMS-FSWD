@@ -177,6 +177,27 @@ def test_backfill_cams_history_stores_past_only_and_skips_sufficient(worker_db, 
     assert len(calls) == 1
 
 
+def test_backfill_repairs_gaps_even_when_total_row_count_is_sufficient(worker_db, monkeypatch):
+    monkeypatch.setenv("AQMS_MODEL_ESTIMATES", "true")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    with worker_db.begin() as db:
+        city = db.get(City, 1)
+        city.latitude, city.longitude = 31.5204, 74.3587
+        for hour in (0, 1, 3, 4):
+            db.add(AQIReading(city_id=1, source=aqi_provider_data.CAMS_SOURCE,
+                              recorded_at=now - timedelta(hours=hour), aqi=80))
+    calls = []
+    def respond(request):
+        calls.append(request.url)
+        return httpx.Response(200, json={
+            "latitude": 31.5, "longitude": 74.4, "utc_offset_seconds": 0,
+            "hourly": {"time": [(now - timedelta(hours=2)).isoformat()], "us_aqi": [82]},
+        })
+    for _ in range(2):
+        assert ingest_estimates.backfill_cams_history(min_hours=4, transport=httpx.MockTransport(respond)) == 0
+    assert len(calls) == 1
+
+
 def test_publish_forecasts_uses_cams_fallback_and_prefers_waqi(worker_db):
     latest = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     with worker_db() as db:

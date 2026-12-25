@@ -8,7 +8,7 @@ from sklearn.linear_model import Ridge
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.aqi_provider_data import CAMS_SOURCE, HAWANAMA_SOURCE
+from app.aqi_provider_data import CAMS_SOURCE, HAWANAMA_SOURCE, FORECAST_HISTORY_HOURS, hourly_tail
 from app.database import SessionLocal
 from app.forecasting import make_features
 from app.models import AQIReading, City, Forecast, ForecastRun
@@ -55,13 +55,10 @@ def _load_continuous_series(db, city_id: int, source: str, station_id: str | Non
     most_recent = max(hourly)
     if now - most_recent > timedelta(hours=3):
         return None
-    dates = [most_recent]
-    while dates[-1] - HOUR in hourly:
-        dates.append(dates[-1] - HOUR)
-    dates.reverse()
+    dates = hourly_tail(hourly)
     values = [hourly[date] for date in dates]
     # Three non-overlapping 48-hour holdouts after the initial training window.
-    if len(values) < 96 + 3 * 48:
+    if len(values) < FORECAST_HISTORY_HOURS:
         return None
     return dates, values, most_recent
 
