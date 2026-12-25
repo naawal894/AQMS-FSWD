@@ -139,3 +139,30 @@ def test_catalogue_metadata_and_new_city_follow_geographic_scope(api):
     set_role(engine, citizen_id, "provincial_admin", province=1)
     assert client.get("/api/v1/catalogue", headers=headers).json() == {"aliases": {"4": ["Vihari"]}, "pending": []}
     assert client.get("/api/v1/cities/4/history", headers=headers).status_code == 200
+
+
+def test_forecast_endpoint_serves_cams_forecast_run_with_source(api, monkeypatch):
+    from app import forecast_job
+
+    client, engine = api
+    sessions = sessionmaker(engine)
+    monkeypatch.setattr(forecast_job, "SessionLocal", sessions)
+    _, headers = register_and_login(client, "cams-forecast@example.com")
+    assert client.get("/api/v1/cities/2/forecast", headers=headers).json()["status"] == "unavailable"
+    latest = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    with sessions.begin() as db:
+        for index in range(240):
+            db.add(AQIReading(
+                city_id=2,
+                recorded_at=latest - timedelta(hours=239 - index),
+                aqi=80 + index % 18,
+                source=aqi_provider_data.CAMS_SOURCE,
+            ))
+    forecast_job.publish_forecasts()
+    response = client.get("/api/v1/cities/2/forecast?hours=24", headers=headers)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "predicted"
+    assert payload["source"] == aqi_provider_data.CAMS_SOURCE
+    assert payload["version"] == "ridge-cams-hourly-v1"
+    assert len(payload["points"]) > 0

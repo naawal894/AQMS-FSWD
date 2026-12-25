@@ -207,21 +207,33 @@ def forecast(city_id: int, db: Database, user: CurrentUser, hours: Literal["24",
     city = scoped_city(db, user, city_id)
     horizon = int(hours)
     now = datetime.now(timezone.utc)
-    run = db.scalar(select(ForecastRun).where(
-        ForecastRun.city_id == city_id,
-        ForecastRun.station_id == city.waqi_station_id,
-        ForecastRun.last_observed_at.between(now - timedelta(hours=3), now),
-    ).order_by(ForecastRun.issued_at.desc()).limit(1))
+    candidates = ([city.waqi_station_id] if city.waqi_station_id is not None else []) + [
+        HAWANAMA_SOURCE, CAMS_SOURCE,
+    ]
+    run = None
+    for candidate_station in candidates:
+        run = db.scalar(select(ForecastRun).where(
+            ForecastRun.city_id == city_id,
+            ForecastRun.station_id == candidate_station,
+            ForecastRun.last_observed_at.between(now - timedelta(hours=3), now),
+        ).order_by(ForecastRun.issued_at.desc()).limit(1))
+        if run is not None:
+            break
     if run is None:
-        return {"status": "unavailable", "reason": "No recent forecast from verified station history"}
+        return {"status": "unavailable", "reason": "No recent forecast from 240h hourly history"}
     points = db.execute(select(Forecast.forecast_for, Forecast.predicted_aqi).where(
         Forecast.run_id == run.id,
         Forecast.forecast_for > now,
         Forecast.forecast_for <= utc_timestamp(run.last_observed_at) + timedelta(hours=horizon),
     ).order_by(Forecast.forecast_for)).all()
     return {
-        "status": "predicted", "issued_at": run.issued_at, "last_observed_at": run.last_observed_at,
-        "version": run.version, "horizon_hours": horizon, "evaluation": run.evaluation[hours],
+        "status": "predicted",
+        "source": run.evaluation.get("source", "WAQI"),
+        "issued_at": run.issued_at,
+        "last_observed_at": run.last_observed_at,
+        "version": run.version,
+        "horizon_hours": horizon,
+        "evaluation": run.evaluation[hours],
         "evaluation_origins": run.evaluation["origins"],
         "points": [dict(point._mapping) for point in points],
     }

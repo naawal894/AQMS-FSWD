@@ -36,7 +36,7 @@ function rangeLabel(hours: number) {
 type Forecast =
   | {status: "unavailable"; reason: string}
   | {
-      status: "predicted"; issued_at: string; last_observed_at: string; version: string;
+      status: "predicted"; source?: string; issued_at: string; last_observed_at: string; version: string;
       horizon_hours?: number;
       evaluation: {mae: number; rmse: number; persistence_mae?: number}; evaluation_origins: number;
       points: {forecast_for: string; predicted_aqi: number}[];
@@ -342,9 +342,19 @@ export function CityForecast({
   const [retry, setRetry] = useState(0);
   const forecast = useResource<Forecast>(api, `/cities/${city.id}/forecast?hours=${hours}`, revision + retry);
   const run = forecast.data?.status === "predicted" ? forecast.data : undefined;
+  const historySeries = run?.source === "PAQI_HAWANAMA"
+    ? "hawanama"
+    : run?.source === "OPEN_METEO_CAMS"
+      ? "estimated"
+      : "observed";
+  const forecastSourceLabel = run?.source === "PAQI_HAWANAMA"
+    ? "PAQI Hawanama"
+    : run?.source === "OPEN_METEO_CAMS"
+      ? "Open-Meteo CAMS"
+      : "WAQI station";
   const observedHistory = useResource<Observation[]>(
     api,
-    run ? `/cities/${city.id}/history?hours=48&series=observed` : null,
+    run ? `/cities/${city.id}/history?hours=48&series=${historySeries}` : null,
     revision + retry,
   );
   const points = (run?.points ?? []).map(item => ({time: epoch(item.forecast_for), predictedAqi: item.predicted_aqi}))
@@ -354,7 +364,7 @@ export function CityForecast({
   const forecastSummary = summarizeForecast(points, value => aqiBand(value)?.label ?? "Unknown");
   const lastObservedMs = run ? epoch(run.last_observed_at) : NaN;
   const nowMs = Date.now();
-  const separateSource = Boolean(headlineSource && headlineSource !== "WAQI");
+  const separateSource = Boolean(run && headlineSource && headlineSource !== forecastSourceLabel);
 
   const byTime = new Map<number, {time: number; observedAqi: number | null; predictedAqi: number | null}>();
   for (const pt of insertGapBreaks(observedSamples)) {
@@ -398,7 +408,7 @@ export function CityForecast({
     </div>
     {separateSource && (
       <p className="citizen-note">
-        Forecasts use verified WAQI station history (separate from the current {headlineSource} headline).
+        Forecasts use {forecastSourceLabel} hourly history (separate from the current {headlineSource} headline).
       </p>
     )}
     {forecast.loading && <p role="status">Loading forecast…</p>}
@@ -406,14 +416,14 @@ export function CityForecast({
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
     {forecast.data?.status === "unavailable" && (
       <p className="citizen-note">
-        No recent forecast from verified station history. Published forecasts require 240 consecutive hourly WAQI station
-        readings with a latest observation under 3 hours old.
+        No recent forecast yet. Published Ridge forecasts require 240 consecutive hourly readings (WAQI, PAQI Hawanama,
+        or Open-Meteo CAMS) with a latest observation under 3 hours old.
       </p>
     )}
     {run && points.length === 0 && <p className="citizen-note">No forecast points are available for this horizon.</p>}
     {run && points.length > 0 && <>
       <p className="citizen-note">
-        Solid line: observed WAQI station history. Dashed line: Ridge Regression forecast. Issued {timestamp(run.issued_at)}.
+        Solid line: {forecastSourceLabel} history. Dashed line: Ridge Regression forecast. Issued {timestamp(run.issued_at)}.
       </p>
       <div className="history-summary-grid forecast-summary-grid" role="group" aria-label="Forecast summary">
         <div className="history-stat-card">
@@ -468,7 +478,7 @@ export function CityForecast({
               <ReferenceLine x={nowMs} stroke="#904319" strokeDasharray="3 3" label={{value: "Now", position: "insideTopRight", fontSize: 11}} />
             )}
             <Tooltip labelFormatter={value => timestamp(new Date(Number(value)).toISOString())} />
-            <Line dataKey="observedAqi" name="Observed WAQI AQI" stroke="#203b5d" strokeWidth={2.2}
+            <Line dataKey="observedAqi" name={`Observed ${forecastSourceLabel} AQI`} stroke="#203b5d" strokeWidth={2.2}
               dot={{r: 2}} connectNulls={false} isAnimationActive={false} />
             <Line dataKey="predictedAqi" name="Predicted AQI" stroke="#624684" strokeWidth={2.2} strokeDasharray="6 4"
               dot={{r: 2.5}} connectNulls={false} isAnimationActive={false} />

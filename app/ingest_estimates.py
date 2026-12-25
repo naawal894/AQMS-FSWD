@@ -1,11 +1,11 @@
 """Store current CAMS estimates separately from station observations."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from os import getenv
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.database import SessionLocal
@@ -15,6 +15,7 @@ from app.waqi_storage import safe_number
 
 BASE_URL = "https://air-quality-api.open-meteo.com"
 BATCH_SIZE = 25
+HISTORY_BATCH_SIZE = 10
 logger = logging.getLogger(__name__)
 
 
@@ -44,6 +45,114 @@ def parse_estimate(payload: object, city: City, fetched_at: datetime) -> dict | 
         "city_id": city.id, "source": CAMS_SOURCE, "recorded_at": valid_at,
         "fetched_at": fetched_at, "aqi": aqi,
     }
+
+
+def parse_hourly_estimates(payload: object, city: City, fetched_at: datetime) -> list[dict]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("hourly"), dict):
+        return []
+    latitude = safe_number(payload.get("latitude"))
+    longitude = safe_number(payload.get("longitude"))
+    if latitude is None or longitude is None or (
+        abs(latitude - city.latitude) > 0.6 or abs(longitude - city.longitude) > 0.6
+    ):
+        return []
+    if payload.get("utc_offset_seconds") != 0:
+        return []
+    hourly = payload["hourly"]
+    times = hourly.get("time")
+    values = hourly.get("us_aqi")
+    if not isinstance(times, list) or not isinstance(values, list) or len(times) != len(values):
+        return []
+    records = []
+    for raw_time, raw_aqi in zip(times, values, strict=True):
+        aqi = safe_number(raw_aqi)
+        if aqi is None:
+            continue
+        try:
+            valid_at = datetime.fromisoformat(raw_time)
+            valid_at = valid_at.replace(tzinfo=timezone.utc) if valid_at.tzinfo is None else valid_at.astimezone(timezone.utc)
+        except (TypeError, ValueError):
+            continue
+        if valid_at > fetched_at:
+            continue
+        records.append({
+            "city_id": city.id,
+            "source": CAMS_SOURCE,
+            "recorded_at": valid_at,
+            "fetched_at": fetched_at,
+            "aqi": aqi,
+        })
+    return records
+
+
+def backfill_cams_history(
+    past_days: int = 14,
+    *,
+    min_hours: int = 240,
+    transport: httpx.BaseTransport | None = None,
+) -> int:
+    """Backfill past-only hourly CAMS estimates for cities lacking enough history."""
+    if getenv("AQMS_MODEL_ESTIMATES", "true").strip().lower() in {"0", "false", "no"}:
+        return 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=past_days)
+    with SessionLocal() as db:
+        cities = db.scalars(select(City).where(
+            City.latitude.is_not(None), City.longitude.is_not(None),
+            City.latitude.between(23, 38), City.longitude.between(60, 78),
+        ).order_by(City.id)).all()
+        counts = dict(db.execute(
+            select(AQIReading.city_id, func.count(AQIReading.id))
+            .where(
+                AQIReading.source == CAMS_SOURCE,
+                AQIReading.station_id.is_(None),
+                AQIReading.recorded_at >= cutoff,
+            )
+            .group_by(AQIReading.city_id)
+        ).all())
+    targets = [city for city in cities if counts.get(city.id, 0) < min_hours]
+    if not targets:
+        return 0
+
+    records: list[dict] = []
+    covered: set[int] = set()
+    with httpx.Client(base_url=BASE_URL, timeout=15, transport=transport) as client:
+        for start in range(0, len(targets), HISTORY_BATCH_SIZE):
+            batch = targets[start:start + HISTORY_BATCH_SIZE]
+            try:
+                response = client.get("/v1/air-quality", params={
+                    "latitude": ",".join(str(city.latitude) for city in batch),
+                    "longitude": ",".join(str(city.longitude) for city in batch),
+                    "hourly": "us_aqi",
+                    "past_days": str(past_days),
+                    "forecast_days": "1",
+                    "domains": "cams_global",
+                    "timezone": "GMT",
+                })
+                if response.status_code == 429:
+                    logger.warning("CAMS rate limit reached during history backfill; stopping")
+                    break
+                response.raise_for_status()
+                results = response.json()
+            except (httpx.HTTPError, ValueError):
+                logger.warning("CAMS hourly history batch could not be fetched")
+                continue
+
+            if isinstance(results, dict) and len(batch) == 1:
+                results = [results]
+            if not isinstance(results, list) or len(results) != len(batch):
+                logger.warning("CAMS history response does not match the requested batch")
+                continue
+            fetched_at = datetime.now(timezone.utc)
+            for index, (city, result) in enumerate(zip(batch, results, strict=True)):
+                if not isinstance(result, dict) or result.get("location_id", index) != index:
+                    continue
+                parsed = parse_hourly_estimates(result, city, fetched_at)
+                if parsed:
+                    records.extend(parsed)
+                    covered.add(city.id)
+    store_city_readings(records)
+    logger.info("Backfilled %d past hourly CAMS rows across %d of %d cities", len(records), len(covered), len(targets))
+    return len(targets) - len(covered)
 
 
 def ingest_estimates(*, transport: httpx.BaseTransport | None = None) -> int:

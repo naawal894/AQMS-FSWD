@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app import forecast_job, ingest_waqi, worker
+from app import aqi_provider_data, forecast_job, ingest_estimates, ingest_waqi, worker
 from app.database import Base
 from app.models import AQIReading, AlertHistory, AlertRule, City, Forecast, ForecastRun, Province, Region, User
 
@@ -20,6 +20,8 @@ def worker_db(monkeypatch):
     monkeypatch.setattr(worker, "SessionLocal", sessions)
     monkeypatch.setattr(forecast_job, "SessionLocal", sessions)
     monkeypatch.setattr(ingest_waqi, "SessionLocal", sessions)
+    monkeypatch.setattr(ingest_estimates, "SessionLocal", sessions)
+    monkeypatch.setattr(aqi_provider_data, "SessionLocal", sessions)
     with sessions() as db:
         db.add_all([
             Province(id=1, name="Worker test province"),
@@ -144,3 +146,52 @@ def test_waqi_rejects_other_station(worker_db, monkeypatch):
     with worker_db() as db:
         assert db.scalar(select(func.count(AQIReading.id))) == 0
         assert db.get(City, 1).waqi_poll_status == "unavailable"
+
+
+def test_backfill_cams_history_stores_past_only_and_skips_sufficient(worker_db, monkeypatch):
+    monkeypatch.setenv("AQMS_MODEL_ESTIMATES", "true")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    with worker_db() as db:
+        city = db.get(City, 1)
+        city.latitude, city.longitude = 31.5204, 74.3587
+        db.commit()
+    times = [(now - timedelta(hours=3)).isoformat(), (now - timedelta(hours=2)).isoformat(),
+             (now - timedelta(hours=1)).isoformat(), (now + timedelta(hours=2)).isoformat()]
+    calls = []
+
+    def respond(request):
+        calls.append(dict(request.url.params))
+        return httpx.Response(200, json={
+            "latitude": 31.5, "longitude": 74.4, "utc_offset_seconds": 0,
+            "hourly": {"time": times, "us_aqi": [110, 115, 120, 999]},
+        })
+
+    assert ingest_estimates.backfill_cams_history(past_days=14, min_hours=2, transport=httpx.MockTransport(respond)) == 0
+    assert len(calls) == 1 and calls[0]["past_days"] == "14"
+    with worker_db() as db:
+        stored = db.scalars(select(AQIReading).where(AQIReading.source == aqi_provider_data.CAMS_SOURCE)).all()
+        assert len(stored) == 3
+        assert all(row.aqi != 999 for row in stored)
+    # City now has 3 rows >= min_hours=2, so no HTTP request should fire.
+    assert ingest_estimates.backfill_cams_history(past_days=14, min_hours=2, transport=httpx.MockTransport(respond)) == 0
+    assert len(calls) == 1
+
+
+def test_publish_forecasts_uses_cams_fallback_and_prefers_waqi(worker_db):
+    latest = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    with worker_db() as db:
+        db.add(City(id=2, region_id=1, name="CAMS only city", waqi_station_id=None))
+        for index in range(240):
+            ts = latest - timedelta(hours=239 - index)
+            db.add(AQIReading(city_id=2, recorded_at=ts, aqi=90 + index % 20, source=aqi_provider_data.CAMS_SOURCE))
+            db.add(AQIReading(city_id=1, recorded_at=ts, aqi=140 + index % 20, source=aqi_provider_data.CAMS_SOURCE))
+            db.add(AQIReading(city_id=1, recorded_at=ts, aqi=100 + index % 24, source="WAQI", station_id="1"))
+        db.commit()
+    forecast_job.publish_forecasts()
+    with worker_db() as db:
+        runs = {run.city_id: run for run in db.scalars(select(ForecastRun)).all()}
+        assert runs[1].evaluation["source"] == "WAQI"
+        assert runs[1].version == "ridge-verified-hourly-v1"
+        assert runs[2].evaluation["source"] == aqi_provider_data.CAMS_SOURCE
+        assert runs[2].version == "ridge-cams-hourly-v1"
+        assert db.scalar(select(func.count(Forecast.id)).where(Forecast.run_id == runs[2].id)) == 48

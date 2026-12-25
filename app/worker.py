@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import SessionLocal
 from app.forecast_job import publish_forecasts
-from app.ingest_estimates import ingest_estimates
+from app.ingest_estimates import backfill_cams_history, ingest_estimates
 from app.ingest_hawanama import ingest_hawanama
 from app.ingest_waqi import ingest
 from app.mail import deliver
@@ -96,6 +96,12 @@ def main() -> None:
             ingest_hawanama()
         except SQLAlchemyError:
             logger.warning("PAQI Hawanama observation storage unavailable")
+        try:
+            failures = backfill_cams_history()
+            if failures:
+                logger.warning("CAMS history backfill incomplete for %s cities", failures)
+        except SQLAlchemyError:
+            logger.warning("CAMS history backfill storage unavailable")
         try:
             failures = ingest_estimates()
             if failures:
