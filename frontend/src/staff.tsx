@@ -4,7 +4,7 @@ import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
 
-import { BrandMark } from "./brand";
+import { PortalHeader } from "./portal-header";
 import { CityCards } from "./coverage";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
@@ -1127,24 +1127,12 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
 
   return <div className="citizen-shell">
     <a className="citizen-skip" href="#staff-main">Skip to content</a>
-    <header className="citizen-topbar">
-      <div className="civic-inline-actions">
-        <a href={landing} className="citizen-brand" onClick={e => navClick(e, () => navigate(landing))}><BrandMark />AQMS</a>
-        <span className="civic-role-badge">{scopeBadge}</span>
-      </div>
-      <div className="citizen-session">
-        <span>{profile.name}</span>
-        <button className="secondary" onClick={onSignOut}>Sign out</button>
-        <button className="secondary citizen-menu-button" id="staff-menu-button" aria-expanded={menuOpen}
-          aria-controls="staff-mobile-nav" onClick={() => setMenuOpen(v => !v)}>Menu</button>
-      </div>
-    </header>
-    <nav id="staff-mobile-nav" className="citizen-mobile-nav" aria-label="Portal navigation" hidden={!menuOpen}
-      onKeyDown={e => { if (e.key === "Escape") { setMenuOpen(false); document.getElementById("staff-menu-button")?.focus(); } }}>
+    <PortalHeader homeHref={landing} onHome={event => navClick(event, () => navigate(landing))}
+      accountName={profile.name} onSignOut={onSignOut} navigationLabel="Portal navigation"
+      menuOpen={menuOpen} onMenuChange={setMenuOpen} scope={scopeBadge}>
       {navList}
-    </nav>
+    </PortalHeader>
     <div className="citizen-layout">
-      <nav className="citizen-sidebar" aria-label="Portal navigation">{navList}</nav>
       <main className="citizen-main" id="staff-main">
         <div className="citizen-page-heading">
           <div>

@@ -3,7 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
-import { BrandMark } from "./brand";
+import { PortalHeader } from "./portal-header";
 import { CityCards, CoverageHero } from "./coverage";
 import "./citizen.css";
 
@@ -293,20 +293,12 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
       onClick={event => navigateLink(event, () => navigate(path))}>{label}</a></li>)}</ul>;
   return <div className="citizen-shell">
     <a className="citizen-skip" href="#citizen-main">Skip to content</a>
-    <header className="citizen-topbar">
-      <a href="/monitor" className="citizen-brand" onClick={event => navigateLink(event, () => navigate("/monitor"))}><BrandMark />AQMS</a>
-      <div className="citizen-session"><span>{profile.name}</span>
-        <button className="secondary" onClick={onSignOut}>Sign out</button>
-        <button className="secondary citizen-menu-button" id="citizen-menu-button" aria-expanded={menuOpen}
-          aria-controls="citizen-mobile-nav" onClick={() => setMenuOpen(value => !value)}>Menu</button>
-      </div>
-    </header>
-    <nav id="citizen-mobile-nav" className="citizen-mobile-nav" aria-label="Citizen navigation" hidden={!menuOpen}
-      onKeyDown={event => { if (event.key === "Escape") { setMenuOpen(false); document.getElementById("citizen-menu-button")?.focus(); } }}>
+    <PortalHeader homeHref="/monitor" onHome={event => navigateLink(event, () => navigate("/monitor"))}
+      accountName={profile.name} onSignOut={onSignOut} navigationLabel="Citizen navigation"
+      menuOpen={menuOpen} onMenuChange={setMenuOpen}>
       {navigation}
-    </nav>
+    </PortalHeader>
     <div className="citizen-layout">
-      <nav className="citizen-sidebar" aria-label="Citizen navigation">{navigation}</nav>
       <main className="citizen-main" id="citizen-main">
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
           {location.allowed && location.path === "/monitor" && <div className="coverage-page-tools">
