@@ -40,7 +40,7 @@ Use a separate empty test database on the installed PostgreSQL server. Reserve t
 2. Use a PostgreSQL password file or an equivalent local secret mechanism. Set `DATABASE_URL` to the local test database using the `postgresql+psycopg` driver. Set `AQMS_JWT_SECRET` in the server shell.
 3. Install `requirements.txt` into a virtual environment. Run `python -m alembic upgrade head`, `python -m app.seed`, and `python -m pytest -q` using the same test URL.
 4. Start the API with `uvicorn app.main:app`. Run `npm ci` and `npm run dev` inside `frontend/`. Vite proxies API requests to the local API.
-5. Run `python -m app.seed_local_accounts` against the loopback PostgreSQL database `aqms_integration_test` to provision one account per role. The command generates distinct passwords and writes them to the private user data folder it prints. It preserves existing accounts and credentials on a repeat run. Keep this file outside Git and use these accounts only on the local test instance.
+5. Run `python -m app.seed_local_accounts` against the loopback PostgreSQL database `aqms_integration_test` to provision one account per role. Choose a password at the hidden prompt. All four demo accounts use that password, and the command prints their emails. Run again with `--reset-passwords` to replace existing demo passwords and invalidate their old sessions. This also works with accounts created by the older random-password seeder.
 
 ## CI and delivery
 

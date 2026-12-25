@@ -10,6 +10,10 @@ const seriesColors = ["#203b5d", "#904319", "#624684", "#236146"];
 const tick = new Intl.DateTimeFormat("en-PK", {timeZone: "Asia/Karachi", month: "short", day: "numeric", hour: "numeric"});
 type Point = {time: number; aqi: number};
 type Series = {name: string; points: Point[]; color: string};
+type HistorySeries = "observed" | "hawanama" | "estimated";
+const seriesLabels: Record<HistorySeries, string> = {
+  observed: "WAQI station", hawanama: "PAQI Hawanama", estimated: "CAMS model estimate",
+};
 type Forecast =
   | {status: "unavailable"; reason: string}
   | {
@@ -45,9 +49,9 @@ function DataTable({series, column}: {series: Series[]; column: string}) {
   </details>;
 }
 
-function ObservedChart({series, window}: {series: Series[]; window?: [number, number]}) {
+function ObservedChart({series, window, estimated = false}: {series: Series[]; window?: [number, number]; estimated?: boolean}) {
   return <>
-    <p className="citizen-note">Each point is a recorded observation. Times are in PKT.</p>
+    <p className="citizen-note">{estimated ? "Each point is a CAMS model estimate." : "Each point is based on measured station data."} Times are in PKT.</p>
     <ul className="citizen-series-key">
       {series.map(item => <li key={item.name}><span style={{backgroundColor: item.color}} />{item.name}</li>)}
     </ul>
@@ -57,32 +61,46 @@ function ObservedChart({series, window}: {series: Series[]; window?: [number, nu
           <CartesianGrid stroke="#d4d9df" vertical={false} />
           <XAxis dataKey="time" type="number" scale="time" domain={window ?? [(min: number) => min - hourMs / 2, (max: number) => max + hourMs / 2]}
             minTickGap={36} tick={{fontSize: 12}} tickFormatter={value => tick.format(Number(value))} />
-          <YAxis dataKey="aqi" name="Observed AQI" width={42} tick={{fontSize: 12}} />
+          <YAxis dataKey="aqi" name={estimated ? "Estimated AQI" : "Observed AQI"} width={42} tick={{fontSize: 12}} />
           <Tooltip cursor={{stroke: "#788597"}} formatter={(value, name) => name === "time"
-            ? [timestamp(new Date(Number(value)).toISOString()), "Observed"] : [value, "AQI"]} />
+            ? [timestamp(new Date(Number(value)).toISOString()), estimated ? "Model valid time" : "Observed"] : [value, "AQI"]} />
           {series.map((item, index) => <Scatter key={item.name} name={item.name} data={item.points}
             shape={index === 1 ? "square" : index === 2 ? "triangle" : index === 3 ? "diamond" : "circle"}
             fill={item.color} isAnimationActive={false} />)}
         </ScatterChart>
       </ResponsiveContainer>
     </div>
-    <DataTable series={series} column="Observed AQI" />
+    <DataTable series={series} column={estimated ? "Estimated AQI" : "Observed AQI"} />
   </>;
 }
 
-export function CityHistory({city, api, revision}: {city: Snapshot["city"]; api: RequestApi; revision: number}) {
+function SeriesPicker({series, onChange}: {series: HistorySeries; onChange: (series: HistorySeries) => void}) {
+  return <label className="citizen-range">Data source
+    <select aria-label="Data source" value={series} onChange={event => onChange(event.target.value as HistorySeries)}>
+      {Object.entries(seriesLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+  </label>;
+}
+
+export function CityHistory({city, api, revision, initialSeries = "observed"}: {
+  city: Snapshot["city"]; api: RequestApi; revision: number; initialSeries?: HistorySeries;
+}) {
   const [hours, setHours] = useState(72);
   const [retry, setRetry] = useState(0);
-  const history = useResource<Observation[]>(api, `/cities/${city.id}/history?hours=${hours}`, revision + retry);
+  const [source, setSource] = useState<HistorySeries>();
+  const series = source ?? initialSeries;
+  const estimated = series === "estimated";
+  const history = useResource<Observation[]>(api, `/cities/${city.id}/history?hours=${hours}&series=${series}`, revision + retry);
   const points = observationPoints(history.data ?? []);
-  return <section className="citizen-panel" aria-label="Observed AQI" aria-busy={history.loading}>
-    <div className="citizen-section-heading"><h2>Observed AQI</h2><TimeRange hours={hours} onChange={setHours} /></div>
-    {history.loading && <p role="status">Loading observations…</p>}
-    {history.error && <p role="alert">Couldn’t load observation history.{" "}
+  return <section className="citizen-panel" aria-label={estimated ? "Estimated AQI" : "Observed AQI"} aria-busy={history.loading}>
+    <div className="citizen-section-heading"><h2>{estimated ? "Estimated AQI" : "Observed AQI"}</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    <SeriesPicker series={series} onChange={setSource} />
+    {history.loading && <p role="status">Loading AQI history.</p>}
+    {history.error && <p role="alert">Could not load AQI history.{" "}
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
     {history.data && (points.length
-      ? <ObservedChart series={[{name: city.name, points, color: seriesColors[0]}]} />
-      : <p className="citizen-note">No observations were recorded in this time range.</p>)}
+      ? <ObservedChart series={[{name: city.name, points, color: seriesColors[0]}]} estimated={estimated} />
+      : <p className="citizen-note">No data from {seriesLabels[series]} in this time range.</p>)}
   </section>;
 }
 
@@ -141,10 +159,11 @@ export function CityComparison({api, cityOptions, regions}: {
   api: RequestApi; cityOptions: Snapshot["city"][]; regions?: Region[];
 }) {
   const [selection, setSelection] = useState<number[]>([]);
+  const [source, setSource] = useState<HistorySeries>("hawanama");
   const [hours, setHours] = useState(72);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{key: string; series: Series[]; failed: string[]; window: [number, number]}>();
-  const key = [hours, retry, ...selection].join("/");
+  const key = [hours, retry, source, ...selection].join("/");
   useEffect(() => {
     if (selection.length < 2) return;
     const controller = new AbortController();
@@ -152,7 +171,7 @@ export function CityComparison({api, cityOptions, regions}: {
     const start = end - hours * hourMs;
     const selected = selection.map(id => cityOptions.find(city => city.id === id)).filter(city => city !== undefined);
     Promise.allSettled(selected.map(city => api<Observation[]>(
-      `/cities/${city.id}/history?hours=${hours}`, {signal: controller.signal},
+      `/cities/${city.id}/history?hours=${hours}&series=${source}`, {signal: controller.signal},
     ))).then(results => {
       if (controller.signal.aborted) return;
       const failed: string[] = [];
@@ -167,10 +186,11 @@ export function CityComparison({api, cityOptions, regions}: {
       setResult({key, series, failed, window: [start, end]});
     });
     return () => controller.abort();
-  }, [api, cityOptions, hours, key, regions, selection]);
+  }, [api, cityOptions, hours, key, regions, selection, source]);
   const current = result?.key === key ? result : undefined;
   return <section className="citizen-panel" aria-label="City comparison">
-    <div className="citizen-section-heading"><h2>Observed AQI by city</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    <div className="citizen-section-heading"><h2>{source === "estimated" ? "Estimated" : "Observed"} AQI by city</h2><TimeRange hours={hours} onChange={setHours} /></div>
+    <SeriesPicker series={source} onChange={setSource} />
     <details className="citizen-comparison-picker">
       <summary>Choose cities ({selection.length} selected)</summary>
       <div className="citizen-checkboxes">
@@ -181,15 +201,17 @@ export function CityComparison({api, cityOptions, regions}: {
         </label>)}
       </div>
     </details>
-    {selection.length < 2 && <p className="citizen-note">Choose two to four cities to compare.</p>}
+    {selection.length < 2 && <p className="citizen-note">{cityOptions.length < 2
+      ? "Your monitoring scope has fewer than two cities. Open your overview for city history."
+      : "Choose two to four cities to compare."}</p>}
     {selection.length >= 2 && !current && <p role="status">Loading observations…</p>}
     {current?.failed.length ? <p role="alert">Couldn’t load {current.failed.join(", ")}.{" "}
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button>
     </p> : null}
     {current?.series.filter(item => item.points.length === 0).map(item =>
-      <p className="citizen-note" key={item.name}>No observations for {item.name} in this time range.</p>)}
+      <p className="citizen-note" key={item.name}>No {seriesLabels[source]} data for {item.name} in this time range.</p>)}
     {current?.series.some(item => item.points.length > 0) &&
-      <ObservedChart series={current.series.filter(item => item.points.length > 0)} window={current.window} />}
+      <ObservedChart series={current.series.filter(item => item.points.length > 0)} window={current.window} estimated={source === "estimated"} />}
   </section>;
 }
 

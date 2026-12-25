@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import type { Snapshot } from "./api";
 import { timestamp } from "./api";
-import { aqiBand, freshnessLabel } from "./citizen-data";
+import { aqiBand, displayedReading, freshnessLabel, sourceLabel } from "./citizen-data";
+import { pakistanBoundary } from "./pakistan-boundary";
 import "leaflet/dist/leaflet.css";
 
 export function resolveTileConfig() {
@@ -90,8 +91,8 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
   </>;
 }
 
-export default function CitizenMap({cities, selected, onSelect}: {
-  cities: Snapshot[]; selected?: number; onSelect: (id: number) => void;
+export default function CitizenMap({cities, selected, onSelect, overview = false}: {
+  cities: Snapshot[]; selected?: number; onSelect: (id: number) => void; overview?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const markers = useRef(new Map<number, L.CircleMarker>());
@@ -102,45 +103,53 @@ export default function CitizenMap({cities, selected, onSelect}: {
   useEffect(() => { select.current = onSelect; }, [onSelect]);
 
   useEffect(() => {
-    if (!container.current || !tileUrl || !attribution || !hasLocations) return;
+    if (!container.current || !hasLocations) return;
     setTileError(false);
-    const map = L.map(container.current, {scrollWheelZoom: false});
-    const tileLayer = L.tileLayer(tileUrl, {attribution}).on("tileerror", () => setTileError(true));
-    tileLayer.addTo(map);
-    const locations: L.LatLngTuple[] = [];
+    const map = L.map(container.current, {scrollWheelZoom: false, zoomControl: !overview, zoomSnap: 0.25});
+    if (!overview && tileUrl && attribution) {
+      L.tileLayer(tileUrl, {attribution}).on("tileerror", () => setTileError(true)).addTo(map);
+    }
+    const boundary = L.geoJSON(pakistanBoundary, {
+      interactive: false, attribution: "Natural Earth",
+      style: {color: "#3b947f", weight: 1.5, fillColor: "#2c7c6c", fillOpacity: 0.34},
+    });
+    const fit = () => map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
+    fit();
+    boundary.addTo(map);
     const rendered = new Map<number, L.CircleMarker>();
     for (const item of cities) {
-      const {city, observation, freshness} = item;
+      const {city, freshness} = item;
+      const observation = displayedReading(item);
       if (city.latitude === null || city.longitude === null) continue;
       const point: L.LatLngTuple = [city.latitude, city.longitude];
-      locations.push(point);
       const popup = document.createElement("span");
       popup.textContent = observation
-        ? `${city.name} · AQI ${observation.aqi} · ${freshnessLabel(item)} · ${timestamp(observation.recorded_at)}`
+        ? `${city.name} · AQI ${Math.round(observation.aqi)} · ${freshnessLabel(item)} · ${sourceLabel(observation.source)} · ${timestamp(observation.recorded_at)}`
         : `${city.name} · No reading available`;
       const marker = L.circleMarker(point, {
-        radius: 7, weight: 2, color: observation ? aqiBand(observation.aqi)?.color : "#49576a",
-        fillOpacity: observation ? .55 : 0, dashArray: freshness === "cached" ? "3 3" : undefined,
+        radius: 6, weight: 2, color: observation ? "#fff" : "#bccad1",
+        fillColor: observation ? aqiBand(observation.aqi)?.color : "#123747",
+        fillOpacity: observation ? 1 : 0.5,
+        dashArray: item.display_kind === "estimate" || freshness === "cached" ? "2 3" : undefined,
       }).addTo(map).bindPopup(popup);
+      marker.bindTooltip(city.name, {direction: "top", offset: [0, -6]});
       marker.on("click", () => select.current(city.id));
       rendered.set(city.id, marker);
     }
     markers.current = rendered;
-    if (locations.length === 1) map.setView(locations[0], 10);
-    else map.fitBounds(locations, {padding: [24, 24], maxZoom: 9});
-    const resize = new ResizeObserver(() => map.invalidateSize());
+    const resize = new ResizeObserver(() => { map.invalidateSize(); if (overview) fit(); });
     resize.observe(container.current);
     return () => { resize.disconnect(); markers.current = new Map(); map.remove(); };
-  }, [cities, hasLocations, tileUrl, attribution]);
+  }, [cities, hasLocations, overview, tileUrl, attribution]);
 
   useEffect(() => {
-    for (const [id, marker] of markers.current) marker.setRadius(id === selected ? 11 : 7);
+    for (const [id, marker] of markers.current) marker.setRadius(id === selected ? 9 : 6);
   }, [selected, cities]);
 
   if (!hasLocations) return <p className="citizen-note">City locations are unavailable. Use the city list below.</p>;
-  if (!tileUrl || !attribution) return <p className="citizen-note">Map tiles are unavailable. Use the city list below.</p>;
   return <>
-    {tileError && <p className="citizen-note" role="status">Some map tiles couldn’t load. The city list is still available.</p>}
-    <div className="citizen-map-canvas" ref={container} aria-label="Map of monitored city locations" />
+    {tileError && <p className="citizen-note" role="status">Background tiles couldn’t load. City markers and the Pakistan outline are available.</p>}
+    <div className={overview ? "citizen-map-canvas coverage-map" : "citizen-map-canvas pakistan-map"}
+      ref={container} aria-label="Pakistan map of monitored city locations" />
   </>;
 }

@@ -237,6 +237,41 @@ A repeated import skipped all 1,916 duplicate records.
 
 ## WAQI Observation Storage
 
+### Pakistan city coverage
+
+The AQMS worker downloads the public [PAQI Hawanama city feed](https://hawanama-dashboard.web.app/about/)
+and [Open-Meteo CAMS estimates](https://open-meteo.com/en/docs/air-quality-api). Neither source
+requires a key for this non-commercial setup. The optional WAQI token and verified station mappings
+continue to enable direct station readings and WAQI-based alerts, advisories and AQMS forecasts.
+
+Apply the existing migrations and seed the eight cities before starting the worker.
+
+```powershell
+npm run migrate
+npm run seed
+npm run dev:all
+```
+
+Use the project virtual environment for these commands. To check each new provider from the same
+machine or container as the worker, run `python -m app.ingest_hawanama` and
+`python -m app.ingest_estimates`. The Hawanama command reports a partial result when a city does
+not have a recent measured value. Mansehra uses its own coordinates for CAMS when the feed has
+no Mansehra city record. Hawanama lists nearby Baffa separately.
+
+- `GET /api/v1/cities` returns `observation`, `estimate` and `display_kind`. Recent measured
+  readings take precedence. After three hours an available current CAMS estimate takes precedence
+  over the older measurement. If both feeds fail, the most recent measurement remains labeled
+  **Last measured**. Cities without a usable value show **No reading available**.
+- `GET /api/v1/cities/{city_id}/history` keeps source series separate. Use `series=observed` for
+  the original WAQI station contract, `series=hawanama` for PAQI city averages, and `series=estimated`
+  for CAMS. PAQI PM2.5 is a concentration in µg/m³. WAQI pollutant fields are AQI sub-indices.
+- Both background polls are enabled by default. Set `AQMS_HAWANAMA=false` or
+  `AQMS_MODEL_ESTIMATES=false` to stop future polling for that source. No schema migration is
+  needed for these source types.
+- Hawanama readings are credited to the Pakistan Air Quality Initiative under CC BY 4.0.
+  Model data is credited to Open-Meteo and Copernicus CAMS. The Pakistan outline is bundled
+  from Natural Earth and is visible without a tile provider.
+
 The WAQI storage module is implemented in:
 
 `app/waqi_storage.py`

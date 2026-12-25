@@ -2,7 +2,7 @@
 
 ## Demo navigation
 
-Use provisioned test accounts in a test environment. Run `python -m app.seed_local_accounts` for the local PostgreSQL setup. The command stores credentials outside the repository.
+Use provisioned test accounts in a test environment. Run `python -m app.seed_local_accounts` for the local PostgreSQL setup. Choose a demo password at the hidden prompt. Run the same command with `--reset-passwords` to set a new password for existing demo accounts.
 
 | Role | Flow to demonstrate | Expected result |
 | --- | --- | --- |

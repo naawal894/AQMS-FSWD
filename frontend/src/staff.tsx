@@ -2,7 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, freshnessLabel, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+
+import { BrandMark, CityCards } from "./coverage";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
 const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));
@@ -323,6 +325,7 @@ function RegionalAdvisories({api, cities, revision}: {
   }, [cities, cityId]);
 
   const current = cities.find(c => c.city.id === cityId);
+  const waqi = current?.observation?.source === "WAQI" ? current.observation : undefined;
 
   async function generate(event: FormEvent) {
     event.preventDefault();
@@ -358,10 +361,8 @@ function RegionalAdvisories({api, cities, revision}: {
               {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
             </select>
           </label>
-          {current && <p className="citizen-note">
-            Latest status: {current.observation
-              ? `AQI ${current.observation.aqi} (${freshnessLabel(current)}, observed ${timestamp(current.observation.recorded_at)} via ${current.observation.source})`
-              : "No verified station reading available"}
+          {waqi && <p className="citizen-note">
+            WAQI station · AQI {Math.round(waqi.aqi)} · {timestamp(waqi.recorded_at)}
           </p>}
           <button disabled={busy || !cityId}>{busy ? "Generating…" : "Generate draft"}</button>
         </form>
@@ -921,10 +922,11 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
     syncQueryParam("city", selectedCityId ? String(selectedCityId) : null);
   }, [selectedCityId]);
 
-  const recentCount = cities.filter(c => c.observation && c.freshness === "recent").length;
-  const cachedCount = cities.filter(c => c.observation && c.freshness === "cached").length;
-  const unavailableCount = cities.filter(c => !c.observation).length;
-  const selectedCity = filteredCities.find(c => c.city.id === selectedCityId)?.city;
+  const recentCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "recent").length;
+  const cachedCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "cached").length;
+  const estimatedCount = cities.filter(c => c.display_kind === "estimate").length;
+  const selectedSnapshot = filteredCities.find(c => c.city.id === selectedCityId);
+  const selectedCity = selectedSnapshot?.city;
 
   const scopeTitle = profile.role === "super_admin"
     ? "National supported coverage (Pakistan)"
@@ -942,17 +944,17 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
       <section className="citizen-panel">
         <p className="citizen-note">Recent observations</p>
         <p className="civic-metric-value">{recentCount}</p>
-        <p className="citizen-note">Verified poll within 30 min & reading ≤ 3h</p>
+        <p className="citizen-note">Recent monitor-based readings</p>
       </section>
       <section className="citizen-panel">
         <p className="citizen-note">Cached observations</p>
         <p className="civic-metric-value">{cachedCount}</p>
-        <p className="citizen-note">Last reported WAQI reading retained</p>
+        <p className="citizen-note">Last reported measured readings</p>
       </section>
       <section className="citizen-panel">
-        <p className="citizen-note">No reading available</p>
-        <p className="civic-metric-value">{unavailableCount}</p>
-        <p className="citizen-note">Station unconfigured or no verified data yet</p>
+        <p className="citizen-note">Model estimates</p>
+        <p className="civic-metric-value">{estimatedCount}</p>
+        <p className="citizen-note">Current CAMS values where measurements are missing</p>
       </section>
     </div>
 
@@ -978,12 +980,13 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
                 <th scope="col">Region</th>
                 <th scope="col" className="num">AQI</th>
                 <th scope="col">Freshness</th>
-                <th scope="col">Observed (PKT)</th>
+                <th scope="col">Data time (PKT)</th>
               </tr>
             </thead>
             <tbody>
               {filteredCities.map(item => {
-                const band = item.observation ? aqiBand(item.observation.aqi) : undefined;
+                const reading = displayedReading(item);
+                const band = reading ? aqiBand(reading.aqi) : undefined;
                 return <tr key={item.city.id} style={item.city.id === selectedCityId ? {background: "#eceef1"} : undefined}>
                   <td>
                     <button type="button" className="secondary" style={{minHeight: 34, padding: "4px 10px"}}
@@ -996,7 +999,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
                     {item.observation ? <strong style={{color: band?.color}}>{item.observation.aqi} ({band?.label})</strong> : "—"}
                   </td>
                   <td>{freshnessLabel(item)}</td>
-                  <td>{item.observation ? timestamp(item.observation.recorded_at) : "No reading"}</td>
+                  <td>{reading ? <>{timestamp(reading.recorded_at)}<br />{sourceLabel(reading.source)}</> : "No reading"}</td>
                 </tr>;
               })}
             </tbody>
@@ -1018,10 +1021,13 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
       </section>
     </div>
 
+    <CityCards cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
     {selectedCity && (
       <div className="civic-split-grid">
         <Suspense fallback={<p role="status">Loading history…</p>}>
-          <CityHistory city={selectedCity} api={api} revision={revision} />
+          <CityHistory city={selectedCity} api={api} revision={revision} key={selectedCity.id}
+            initialSeries={selectedSnapshot?.display_kind === "estimate" ? "estimated" :
+              selectedSnapshot?.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} />
         </Suspense>
         <Suspense fallback={<p role="status">Loading forecast…</p>}>
           <CityForecast city={selectedCity} api={api} revision={revision} />
@@ -1040,6 +1046,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
   const navItems = NAV_BY_ROLE[profile.role] ?? NAV_BY_ROLE.regional_officer;
   const landing = defaultLandingForRole(profile.role);
   const landingPathname = landing.split("?")[0];
+  const [mapCity, setMapCity] = useState<number>();
   const [pathname, setPathname] = useState(() =>
     window.location.pathname === "/" ? landingPathname : window.location.pathname
   );
@@ -1121,7 +1128,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     <a className="citizen-skip" href="#staff-main">Skip to content</a>
     <header className="citizen-topbar">
       <div className="civic-inline-actions">
-        <a href={landing} className="citizen-brand" onClick={e => navClick(e, () => navigate(landing))}>AQMS</a>
+        <a href={landing} className="citizen-brand" onClick={e => navClick(e, () => navigate(landing))}><BrandMark />AQMS</a>
         <span className="civic-role-badge">{scopeBadge}</span>
       </div>
       <div className="citizen-session">
@@ -1178,16 +1185,17 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
               <section className="citizen-panel">
                 <h2>Monitored cities ({scopeBadge})</h2>
                 <Suspense fallback={<p role="status">Loading city map…</p>}>
-                  <CitizenMap cities={cities} onSelect={() => undefined} />
+                  <CitizenMap cities={cities} selected={mapCity} onSelect={setMapCity} />
                 </Suspense>
                 <details style={{marginTop: 10}}>
                   <summary>AQI map legend</summary>
                   <ul className="citizen-series-key">
                     {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
-                    <li>Dashed outline · Last reported</li>
+                    <li>Dashed outline · Estimate or last measurement</li>
                     <li>Hollow marker · No reading</li>
                   </ul>
                 </details>
+                <CityCards cities={cities} selected={mapCity} onSelect={setMapCity} />
               </section>
             )}
             {pathname === "/compare" && (

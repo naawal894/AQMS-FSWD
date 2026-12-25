@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import type { MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, freshnessLabel, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import { BrandMark, CityCards, CoverageHero } from "./coverage";
 import "./citizen.css";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
@@ -102,39 +103,21 @@ function CityPicker({cities, regions, selected, onChoose}: {
   </div>;
 }
 
-function CityLinks({cities, selected, navigate, path}: {
-  cities: Snapshot[]; selected?: number; navigate: CitizenNavigate; path: "/monitor" | "/map";
+function MonitoringMap({cities, selected, navigate}: {
+  cities: Snapshot[]; selected?: number; navigate: CitizenNavigate;
 }) {
-  return <ul className="citizen-city-list">
-    {cities.map(item => <li key={item.city.id} className={item.city.id === selected ? "citizen-city-selected" : undefined}>
-      <a href={href(path, item.city.id)} aria-current={item.city.id === selected ? "location" : undefined}
-        onClick={event => navigateLink(event, () => navigate(path, item.city.id))}>{item.city.name}</a>
-      <span>{item.observation ? `AQI ${item.observation.aqi} · ${freshnessLabel(item)}` : freshnessLabel(item)}</span>
-    </li>)}
-  </ul>;
-}
-
-function MonitoringMap({cities, selected, navigate, full = false}: {
-  cities: Snapshot[]; selected?: number; navigate: CitizenNavigate; full?: boolean;
-}) {
-  const mapCities = useMemo(() => full || selected === undefined ? cities
-    : cities.filter(item => item.city.id === selected), [cities, full, selected]);
   return <section className="citizen-panel citizen-map-panel">
-    <div className="citizen-section-heading"><h2>Monitored cities</h2>
-      {!full && <a href={href("/map", selected)} onClick={event => navigateLink(event, () => navigate("/map", selected))}>Open map</a>}
-    </div>
-    <Suspense fallback={<p role="status">Loading city map…</p>}>
-      <CitizenMap cities={mapCities} selected={selected} onSelect={id => navigate(full ? "/map" : "/monitor", id)} />
+    <div className="citizen-section-heading"><h2>Pakistan monitoring map</h2></div>
+    <Suspense fallback={<p role="status">Loading city map.</p>}>
+      <CitizenMap cities={cities} selected={selected} onSelect={id => navigate("/map", id)} />
     </Suspense>
-    {full && <details><summary>AQI map legend</summary><ul className="citizen-series-key">
+    <details><summary>AQI map legend</summary><ul className="citizen-series-key">
       {aqiBands.map(band => <li key={band.label}><span style={{backgroundColor: band.color}} />{band.label}</li>)}
-      <li>Dashed outline · Last reported</li><li>Hollow marker · No reading</li>
-    </ul></details>}
-    {full && selected && <p><a href={href("/monitor", selected)}
+      <li>Dashed outline · Estimate or last measurement</li><li>Hollow marker · No reading</li>
+    </ul></details>
+    {selected && <p><a href={href("/monitor", selected)}
       onClick={event => navigateLink(event, () => navigate("/monitor", selected))}>View selected city’s air quality</a></p>}
-    <div className={full ? undefined : "citizen-map-list-preview"}>
-      <CityLinks cities={mapCities} selected={selected} navigate={navigate} path={full ? "/map" : "/monitor"} />
-    </div>
+    <CityCards cities={cities} selected={selected} onSelect={id => navigate("/map", id)} />
   </section>;
 }
 
@@ -142,14 +125,16 @@ function ObservationPanel({snapshot, region, saved, busy, onSave, navigate}: {
   snapshot: Snapshot; region?: string; saved?: boolean; busy: boolean;
   onSave: () => void; navigate: CitizenNavigate;
 }) {
-  const {city, observation, provider_status} = snapshot;
-  const severity = observation?.source === "WAQI" ? aqiBand(observation.aqi) : undefined;
+  const {city} = snapshot;
+  const observation = displayedReading(snapshot);
+  const estimate = snapshot.display_kind === "estimate";
+  const severity = observation ? aqiBand(observation.aqi) : undefined;
   return <section className="citizen-panel citizen-observation" aria-labelledby="city-observation-title">
     <div className="citizen-observation-body">
       <div>
         {region && region !== city.name && <p className="citizen-note">{region}</p>}
         <h2 id="city-observation-title">{city.name}</h2>
-        {observation && <><p className="citizen-aqi">{observation.aqi} <small>AQI</small></p>
+        {observation && <><p className="citizen-aqi">{Math.round(observation.aqi)} <small>US AQI</small></p>
           {severity && <p className="citizen-severity" style={{color: severity.color}}>{severity.label}</p>}</>}
         {!observation && <p className="citizen-observation-empty">{freshnessLabel(snapshot)}</p>}
       </div>
@@ -157,13 +142,18 @@ function ObservationPanel({snapshot, region, saved, busy, onSave, navigate}: {
         {observation && <>
           <p className="citizen-freshness">{freshnessLabel(snapshot)}</p>
           <dl>
-            <div><dt>Observed</dt><dd>{timestamp(observation.recorded_at)}</dd></div>
+            <div><dt>{estimate ? "Model valid time" : "Observed"}</dt><dd>{timestamp(observation.recorded_at)}</dd></div>
             <div><dt>Source</dt><dd>{observation.source === "WAQI"
-              ? <a href="https://aqicn.org/api/">World Air Quality Index</a> : observation.source}</dd></div>
+              ? <a href={observation.station_id ? `https://aqicn.org/station/@${encodeURIComponent(observation.station_id)}/` : "https://aqicn.org/api/"}>World Air Quality Index</a>
+              : estimate ? <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo / Copernicus CAMS</a>
+                : <a href="https://hawanama-dashboard.web.app/about/">Pakistan Air Quality Initiative · Hawanama</a>}</dd></div>
             {observation.fetched_at && <div><dt>Fetched by AQMS</dt><dd>{timestamp(observation.fetched_at)}</dd></div>}
           </dl>
         </>}
-        {provider_status === "unavailable" && <p className="citizen-note">The data provider couldn’t be reached on the latest check.</p>}
+        {estimate && <p className="citizen-note">Area estimate for this city. The CAMS global grid is approximately 45 km.</p>}
+        {estimate && snapshot.observation && <p className="citizen-note">
+          Last measured AQI {Math.round(snapshot.observation.aqi)} · {sourceLabel(snapshot.observation.source)} · {timestamp(snapshot.observation.recorded_at)}
+        </p>}
       </div>
     </div>
     <div className="citizen-actions">
@@ -179,8 +169,14 @@ function ObservationPanel({snapshot, region, saved, busy, onSave, navigate}: {
 }
 
 function Pollutants({snapshot}: {snapshot: Snapshot}) {
-  const observation = snapshot.observation;
-  if (!observation) return null;
+  const observation = displayedReading(snapshot);
+  if (!observation || snapshot.display_kind === "estimate") return null;
+  if (observation.source === "PAQI_HAWANAMA") return <section className="citizen-panel">
+    <h2>Fine particulate matter</h2>
+    <p>{observation.pm25 === null ? "PM2.5 concentration unavailable." :
+      <><strong>{observation.pm25}</strong> µg/m³ PM2.5</>}</p>
+    <p className="citizen-note">Station-based city average from PAQI Hawanama.</p>
+  </section>;
   const values = [["PM₂.₅", observation.pm25], ["PM₁₀", observation.pm10],
     ["NO₂", observation.no2], ["CO", observation.co]] as const;
   return <section className="citizen-panel">
@@ -213,6 +209,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const [saveError, setSaveError] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const cityDetail = useRef<HTMLDivElement>(null);
   const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit) => {
     try { return await request<T>(path, token, init); }
     catch (error) {
@@ -225,8 +222,6 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const provinces = useResource<Province[]>(api, "/provinces", revision);
   const favorites = useResource<City[]>(api, "/favorites", savedRevision);
   const selected = catalogue.data?.find(item => item.city.id === location.city);
-  const recentCount = catalogue.data?.filter(item => item.freshness === "recent").length;
-  const cachedCount = catalogue.data?.filter(item => item.freshness === "cached").length;
   const cityOptions = useMemo(() => catalogue.data?.map(item => item.city) ?? [], [catalogue.data]);
   const saved = selected && favorites.data ? favorites.data.some(city => city.id === selected.city.id) : undefined;
 
@@ -253,6 +248,14 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     window.scrollTo(0, 0);
     heading.current?.focus({preventScroll: true});
   }, []);
+
+  function openCity(id: number) {
+    navigate("/monitor", id);
+    requestAnimationFrame(() => {
+      cityDetail.current?.focus({preventScroll: true});
+      cityDetail.current?.scrollIntoView({block: "start"});
+    });
+  }
 
   async function toggleFavorite() {
     if (!selected || saved === undefined || busy) return;
@@ -290,7 +293,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   return <div className="citizen-shell">
     <a className="citizen-skip" href="#citizen-main">Skip to content</a>
     <header className="citizen-topbar">
-      <a href="/monitor" className="citizen-brand" onClick={event => navigateLink(event, () => navigate("/monitor"))}>AQMS</a>
+      <a href="/monitor" className="citizen-brand" onClick={event => navigateLink(event, () => navigate("/monitor"))}><BrandMark />AQMS</a>
       <div className="citizen-session"><span>{profile.name}</span>
         <button className="secondary" onClick={onSignOut}>Sign out</button>
         <button className="secondary citizen-menu-button" id="citizen-menu-button" aria-expanded={menuOpen}
@@ -305,9 +308,12 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
       <nav className="citizen-sidebar" aria-label="Citizen navigation">{navigation}</nav>
       <main className="citizen-main" id="citizen-main">
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
-          {location.allowed && location.path === "/monitor" && catalogue.data && cityOptions.length > 0 &&
-            <CityPicker cities={cityOptions} regions={regions.data ?? []}
-              selected={selected?.city} onChoose={id => navigate("/monitor", id)} />}
+          {location.allowed && location.path === "/monitor" && <div className="coverage-page-tools">
+            {!catalogue.error && <button type="button" className="secondary" disabled={catalogue.loading}
+              onClick={() => setRevision(value => value + 1)}>Refresh data</button>}
+            {cityOptions.length > 0 && <CityPicker cities={cityOptions} regions={regions.data ?? []}
+              selected={selected?.city} onChoose={openCity} />}
+          </div>}
         </div>
         {!location.allowed && (
           <section className="citizen-panel" role="alert">
@@ -332,28 +338,28 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
-          <p className="citizen-note">
-            {catalogue.data.length} cities · {recentCount} with recent readings · {cachedCount} with last reported readings
-            {" · "}{catalogue.data.length - (recentCount ?? 0) - (cachedCount ?? 0)} with no reading
-          </p>
-          {selected ? <>
+          <CoverageHero cities={catalogue.data} selected={selected?.city.id} onSelect={openCity} />
+          <section className="coverage-city-section" aria-labelledby="coverage-cities-title">
+            <div className="citizen-section-heading">
+              <h2 id="coverage-cities-title">Monitored cities</h2>
+              <a href={href("/map", selected?.city.id)} onClick={event => navigateLink(event, () => navigate("/map", selected?.city.id))}>Open map</a>
+            </div>
+            <CityCards cities={catalogue.data} selected={selected?.city.id} onSelect={openCity} />
+          </section>
+          {selected ? <div ref={cityDetail} tabIndex={-1} className="coverage-city-detail">
             <ObservationPanel snapshot={selected} region={regions.data?.find(region => region.id === selected.city.region_id)?.name}
               saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite()} />
             <div className="citizen-primary-grid">
-              <Suspense fallback={<p role="status">Loading history…</p>}><CityHistory city={selected.city} api={api} revision={revision} /></Suspense>
-              <MonitoringMap cities={catalogue.data} selected={selected.city.id} navigate={navigate} />
+              <Suspense fallback={<p role="status">Loading history.</p>}><CityHistory city={selected.city} api={api} revision={revision}
+                initialSeries={selected.display_kind === "estimate" ? "estimated" :
+                  selected.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} key={selected.city.id} /></Suspense>
+              <Suspense fallback={<p role="status">Loading forecast.</p>}><CityForecast city={selected.city} api={api} revision={revision} /></Suspense>
             </div>
-            <div className="citizen-primary-grid">
-              <Suspense fallback={<p role="status">Loading forecast…</p>}><CityForecast city={selected.city} api={api} revision={revision} /></Suspense>
-              <Pollutants snapshot={selected} />
-            </div>
-          </> : <>
-            <p className="citizen-notice">{location.city ? "That city isn’t available. Choose another city." : "Choose a city to see its latest observation and trends."}</p>
-            <MonitoringMap cities={catalogue.data} navigate={navigate} />
-          </>}
+            <Pollutants snapshot={selected} />
+          </div> : location.city ? <p className="citizen-notice">That city is unavailable. Choose another city.</p> : null}
         </>}
         {location.allowed && location.path === "/map" && Boolean(catalogue.data?.length) && <MonitoringMap
-          cities={catalogue.data!} selected={selected?.city.id} full navigate={navigate} />}
+          cities={catalogue.data!} selected={selected?.city.id} navigate={navigate} />}
         {location.allowed && location.path === "/compare" && Boolean(cityOptions.length) && <Suspense fallback={<p role="status">Loading comparison…</p>}>
           <CityComparison api={api} cityOptions={cityOptions} regions={regions.data} />
         </Suspense>}
@@ -363,11 +369,12 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
             <a href="/monitor" onClick={event => navigateLink(event, () => navigate("/monitor"))}>Find a city</a></p>
             : <ul className="citizen-city-list">{favorites.data.map(city => {
               const item = catalogue.data?.find(snapshot => snapshot.city.id === city.id);
+              const reading = item && displayedReading(item);
               return <li key={city.id}>
                 <div>
                   <a href={href("/monitor", city.id)}
                     onClick={event => navigateLink(event, () => navigate("/monitor", city.id))}>{city.name}</a>
-                  {item && <span style={{marginLeft: 10}}>{item.observation ? `AQI ${item.observation.aqi} · ${freshnessLabel(item)}` : freshnessLabel(item)}</span>}
+                  {item && <span style={{marginLeft: 10}}>{reading ? `AQI ${Math.round(reading.aqi)} · ${freshnessLabel(item)}` : freshnessLabel(item)}</span>}
                 </div>
                 <button type="button" className="secondary" disabled={busy} onClick={() => void removeFavoriteCity(city)}>
                   Remove

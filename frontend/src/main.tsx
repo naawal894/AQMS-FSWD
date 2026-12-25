@@ -7,6 +7,7 @@ import { CitizenDashboard } from "./citizen";
 import type { CitizenNavigate } from "./citizen";
 import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
 import type { IncidentRecord } from "./staff";
+import { BrandMark } from "./coverage";
 import "./style.css";
 import "./citizen.css";
 
@@ -93,7 +94,7 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
 
   return <div className="citizen-shell civic-auth-shell">
     <main className="civic-auth-card">
-      <div className="citizen-brand">AQMS</div>
+      <div className="citizen-brand"><BrandMark />AQMS</div>
       <h1>{codeRequested ? "Reset password" : "Forgot password"}</h1>
       {codeRequested
         ? <p role="status">If this email belongs to a verified AQMS account, a reset code was requested. Check your inbox and spam folder.</p>
@@ -199,7 +200,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
 
   return <div className="citizen-shell civic-auth-shell">
     <main className="civic-auth-card">
-      <div className="citizen-brand">AQMS</div>
+      <div className="citizen-brand"><BrandMark />AQMS</div>
       <p className="citizen-note" style={{marginTop: 2}}>Air Quality & Smog Monitoring System · Pakistan</p>
       <h1>{mode === "create-account" ? "Create citizen account" : "Sign in"}</h1>
       {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
@@ -421,7 +422,7 @@ function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
   return <div style={{display: "grid", gap: 20}}>
     <section className="citizen-panel">
       <p className="citizen-note" style={{margin: 0}}>
-        Notifications require a verified email address and a recent eligible station reading strictly greater than your saved AQI threshold (0–500).
+        Notifications require a verified email address and a recent WAQI station reading above your saved AQI threshold (0-500).
       </p>
       {!verified && (
         <p className="citizen-notice" style={{marginTop: 10}}>

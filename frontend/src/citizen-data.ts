@@ -33,9 +33,20 @@ export function aqiBand(value: number) {
 }
 
 export function freshnessLabel(snapshot: Snapshot) {
-  if (snapshot.station_configured === false) return "No monitored station";
+  if (snapshot.display_kind === "estimate") return "Model estimate";
   if (!snapshot.observation) return "No reading available";
-  if (snapshot.freshness === "recent") return "Recent observation";
-  if (snapshot.freshness === "cached") return "Last reported AQI";
+  if (snapshot.freshness === "recent") return "Measured";
+  if (snapshot.freshness === "cached") return "Last measured";
   return "Freshness unavailable";
+}
+
+export function displayedReading(snapshot: Snapshot) {
+  return (snapshot.display_kind === "estimate" ? snapshot.estimate : snapshot.observation) ?? null;
+}
+
+export function sourceLabel(source: string) {
+  if (source === "PAQI_HAWANAMA") return "PAQI Hawanama";
+  if (source === "OPEN_METEO_CAMS") return "Open-Meteo / CAMS";
+  if (source === "WAQI") return "WAQI";
+  return source;
 }
