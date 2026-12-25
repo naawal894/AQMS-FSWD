@@ -169,6 +169,7 @@
 }
 .citizen-shell button.telemetry-card {
   display: grid;
+  justify-items: start;
   gap: 4px;
   text-align: left;
   padding: 12px 14px;

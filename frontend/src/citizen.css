@@ -409,15 +409,15 @@
 }
 .history-metrics { display: flex; flex-wrap: wrap; gap: 6px; }
 .history-metrics button { min-height: var(--control-target); padding: 6px 12px; font-size: .85rem; }
-.history-metrics button[aria-pressed="true"] {
+.citizen-shell .history-metrics button.secondary[aria-pressed="true"] {
   background: var(--color-ink);
   color: var(--color-surface);
   border-color: var(--color-ink);
 }
 .history-summary-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(122px, 1fr));
+  gap: 8px;
   margin: 4px 0;
 }
 .history-stat-card {
