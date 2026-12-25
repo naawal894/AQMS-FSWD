@@ -1,4 +1,6 @@
 .citizen-shell {
+  --layout-max: 1296px;
+  --layout-gap: clamp(16px, 2vw, 24px);
   min-height: 100vh;
   background: var(--color-paper);
   color: var(--color-ink);
@@ -24,6 +26,10 @@
   padding: 8px 16px;
 }
 .citizen-skip:focus { transform: translateY(0); }
+.citizen-topbar, .portal-nav ul, .citizen-layout {
+  width: min(90%, var(--layout-max));
+  margin-inline: auto;
+}
 .portal-header { background: var(--color-surface); border-bottom: 1px solid var(--color-rule); }
 .citizen-topbar {
   display: flex;
@@ -31,7 +37,7 @@
   align-items: center;
   gap: 12px;
   min-height: 64px;
-  padding: 8px 24px;
+  padding-block: 8px;
 }
 .citizen-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.3rem; font-weight: 850; letter-spacing: .055em; text-decoration: none; }
 .brand-mark { display: block; flex: none; }
@@ -42,8 +48,8 @@
   flex-wrap: wrap;
   gap: 0 4px;
   list-style: none;
-  margin: 0;
-  padding: 0 24px;
+  margin-block: 0;
+  padding: 0;
 }
 .portal-nav a {
   display: flex;
@@ -60,8 +66,8 @@
   font-weight: 750;
 }
 .citizen-shell .citizen-menu-button { display: none; }
-.citizen-main { width: 100%; max-width: 1440px; margin: 0 auto; min-width: 0; padding: 32px; }
-.citizen-main > * + * { margin-top: 20px; }
+.citizen-main { min-width: 0; padding-block: clamp(16px, 3vw, 36px); }
+.citizen-main > * + * { margin-top: var(--layout-gap); }
 .citizen-page-heading, .citizen-section-heading, .citizen-actions {
   display: flex;
   align-items: center;
@@ -70,7 +76,12 @@
   flex-wrap: wrap;
 }
 .citizen-section-heading { margin-bottom: 10px; }
-.citizen-primary-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: start; }
+.citizen-primary-grid, .civic-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  gap: var(--layout-gap);
+  align-items: start;
+}
 .citizen-panel { min-width: 0; padding: 20px; background: var(--color-surface); border: 1px solid var(--color-rule); border-radius: 17px; overflow-wrap: anywhere; box-shadow: 0 4px 12px #17384008; }
 .citizen-note { color: var(--color-muted); font-size: .91rem; }
 .citizen-notice { padding: 10px 14px; border-left: 3px solid var(--color-ink); background: var(--color-sage); }
@@ -165,7 +176,6 @@
 .civic-alert-error { padding: 10px 14px; border-left: 3px solid #a42c33; background: #fdf2f2; color: #7a1c22; }
 .civic-alert-ok { padding: 10px 14px; border-left: 3px solid #236146; background: #eef6f1; color: #194a34; }
 .civic-inline-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.civic-split-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 24px; align-items: start; }
 .civic-radio-list { display: grid; gap: 6px; margin-top: 6px; }
 .civic-radio-list label { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 8px; border: 1px solid var(--color-rule); border-radius: 4px; cursor: pointer; }
 .civic-confirm-box { margin-top: 10px; padding: 12px; border: 1px solid #78540b; background: #fdf9ef; border-radius: 4px; }
@@ -177,9 +187,8 @@
   .portal-nav ul {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding: 4px 16px 10px;
+    padding-block: 4px 10px;
   }
-  .citizen-main { padding: 24px; }
 }
 
 .coverage-hero {
@@ -330,18 +339,16 @@
   .coverage-page-tools .city-picker { flex: 1 1 155px; }
 }
 @media (max-width: 880px) {
-  .citizen-primary-grid, .civic-split-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .citizen-primary-grid, .civic-split-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 767px) {
-  .citizen-topbar { min-height: 56px; padding: 6px 16px; flex-wrap: wrap; gap: 6px 12px; }
+  .citizen-topbar { min-height: 56px; padding-block: 6px; flex-wrap: wrap; gap: 6px 12px; }
   .citizen-topbar .civic-inline-actions { min-width: 0; overflow-wrap: anywhere; }
   .citizen-session { gap: 6px; }
   .citizen-session span { display: none; }
-  .citizen-main { padding: 16px; }
-  .citizen-main > * + * { margin-top: 16px; }
   .citizen-page-heading { align-items: stretch; flex-direction: column; }
   .city-picker { width: 100%; }
-  .citizen-primary-grid, .citizen-observation-body { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .citizen-observation-body { grid-template-columns: minmax(0, 1fr); }
   .citizen-panel, .citizen-observation { padding: 14px; }
   .citizen-actions { gap: 8px; }
   .citizen-actions .citizen-button:first-child { flex-basis: 100%; }

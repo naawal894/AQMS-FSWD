@@ -1133,7 +1133,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
       {navList}
     </PortalHeader>
     <div className="citizen-layout">
-      <main className="citizen-main" id="staff-main">
+      <main className="citizen-main" id="staff-main" tabIndex={-1}>
         <div className="citizen-page-heading">
           <div>
             <p className="civic-role-badge">{scopeBadge}</p>

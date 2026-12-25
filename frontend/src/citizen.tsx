@@ -299,7 +299,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
       {navigation}
     </PortalHeader>
     <div className="citizen-layout">
-      <main className="citizen-main" id="citizen-main">
+      <main className="citizen-main" id="citizen-main" tabIndex={-1}>
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
           {location.allowed && location.path === "/monitor" && <div className="coverage-page-tools">
             {!catalogue.error && <button type="button" className="secondary" disabled={catalogue.loading}
