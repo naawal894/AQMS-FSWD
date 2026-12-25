@@ -396,7 +396,27 @@
 .coverage-city-meta { display: grid; gap: 1px; padding-top: 4px; font-size: .67rem; color: var(--color-muted); }
 .coverage-attribution { font-size: .75rem; color: var(--color-muted); }
 .citizen-section-heading .citizen-range { max-width: 100%; }
-.civic-table th { background: #eaf4f2; }
+.civic-table th { background: var(--color-paper); color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; }
+.civic-table tbody tr.is-selected { background: var(--color-sage); }
+.staff-note-box {
+  white-space: pre-wrap;
+  padding: 12px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+}
+.staff-remark-box {
+  white-space: pre-wrap;
+  padding: 12px;
+  background: var(--color-sage);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+}
+.staff-divider-form {
+  margin-top: 16px;
+  border-top: 1px solid var(--color-rule);
+  padding-top: 14px;
+}
 .civic-status { padding: 4px 8px; border-radius: 20px; background: #edf5f4; }
 .civic-status .civic-dot { flex: 0 0 7px; }
 .civic-metric-value { color: var(--color-ink); }

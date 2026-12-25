@@ -257,7 +257,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
             </tr>
           </thead>
           <tbody>
-            {items.map(item => <tr key={item.id} style={item.id === selected?.id ? {background: "#eceef1"} : undefined}>
+            {items.map(item => <tr key={item.id} className={item.id === selected?.id ? "is-selected" : undefined}>
               <td>#{item.id}</td>
               <td>{cityName(item.city_id)}</td>
               <td>{timestamp(item.created_at)}</td>
@@ -284,7 +284,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
             <div><dt className="citizen-note">Reported coordinates</dt><dd>{selected.latitude.toFixed(5)}, {selected.longitude.toFixed(5)}</dd></div>
           )}
         </dl>
-        <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+        <p className="staff-note-box">
           {selected.description}
         </p>
         <div style={{marginTop: 16}}>
@@ -561,7 +561,7 @@ function RequisitionsSection({api, role, regions, revision}: {
               </tr>
             </thead>
             <tbody>
-              {items.map(req => <tr key={req.id} style={req.id === selected?.id ? {background: "#eceef1"} : undefined}>
+              {items.map(req => <tr key={req.id} className={req.id === selected?.id ? "is-selected" : undefined}>
                 <td>#{req.id}</td>
                 <td>{regionName(req.region_id)}</td>
                 <td>{req.resource_type}</td>
@@ -593,17 +593,17 @@ function RequisitionsSection({api, role, regions, revision}: {
             {selected.reviewed_at && <div><dt className="citizen-note">Decided</dt><dd>{timestamp(selected.reviewed_at)}{selected.reviewed_by ? ` (Reviewer #${selected.reviewed_by})` : ""}</dd></div>}
           </dl>
           <p className="citizen-note">Justification</p>
-          <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#f8f9fa", border: "1px solid #d4d9df", borderRadius: 4}}>
+          <p className="staff-note-box">
             {selected.justification}
           </p>
           {selected.admin_remark && <>
             <p className="citizen-note" style={{marginTop: 10}}>Decision remarks</p>
-            <p style={{whiteSpace: "pre-wrap", padding: 12, background: "#eef6f1", border: "1px solid #d4d9df", borderRadius: 4}}>
+            <p className="staff-remark-box">
               {selected.admin_remark}
             </p>
           </>}
           {role === "super_admin" && selected.status === "pending" && (
-            <form onSubmit={e => void submitDecision(e, selected.id)} style={{marginTop: 16, borderTop: "1px solid #d4d9df", paddingTop: 14}}>
+            <form onSubmit={e => void submitDecision(e, selected.id)} className="staff-divider-form">
               <h3>Record one-time decision</h3>
               <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
                 <label>
@@ -798,7 +798,7 @@ function SuperAdminAccounts({api, regions, provinces, revision}: {
             </tr>
           </thead>
           <tbody>
-            {users.map(u => <tr key={u.id} style={selectedUser?.id === u.id ? {background: "#eceef1"} : undefined}>
+            {users.map(u => <tr key={u.id} className={selectedUser?.id === u.id ? "is-selected" : undefined}>
               <td><strong>{u.name}</strong><br /><span className="citizen-note">{u.email}</span></td>
               <td>{ROLE_LABELS[u.role] ?? u.role}</td>
               <td>{scopeText(u)}</td>
@@ -992,7 +992,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
               {filteredCities.map(item => {
                 const reading = displayedReading(item);
                 const band = reading ? aqiBand(reading.aqi) : undefined;
-                return <tr key={item.city.id} style={item.city.id === selectedCityId ? {background: "#eceef1"} : undefined}>
+                return <tr key={item.city.id} className={item.city.id === selectedCityId ? "is-selected" : undefined}>
                   <td>
                     <button type="button" className="secondary civic-city-button"
                       onClick={() => setSelectedCityId(item.city.id)}>
@@ -1001,7 +1001,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
                   </td>
                   <td>{regions.find(r => r.id === item.city.region_id)?.name ?? `Region #${item.city.region_id}`}</td>
                   <td className="num">
-                    {item.observation ? <strong style={{color: band?.color}}>{item.observation.aqi} ({band?.label})</strong> : "—"}
+                    {reading ? <strong style={{color: band?.color}}>{reading.aqi} ({band?.label})</strong> : "—"}
                   </td>
                   <td>{freshnessLabel(item)}</td>
                   <td>{reading ? <>{timestamp(reading.recorded_at)}<br />{sourceLabel(reading.source)}</> : "No reading"}</td>
@@ -1035,7 +1035,12 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
               selectedSnapshot?.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} />
         </Suspense>
         <Suspense fallback={<p role="status">Loading forecast…</p>}>
-          <CityForecast city={selectedCity} api={api} revision={revision} />
+          <CityForecast
+            city={selectedCity}
+            api={api}
+            revision={revision}
+            headlineSource={selectedSnapshot && displayedReading(selectedSnapshot) ? sourceLabel(displayedReading(selectedSnapshot)!.source) : undefined}
+          />
         </Suspense>
       </div>
     )}
