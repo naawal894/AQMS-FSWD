@@ -20,7 +20,7 @@ Keep environment values in a private host file outside Git.
 | `WAQI_API_TOKEN` | Worker-only provider credential, required once a verified station catalogue is configured. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD` | SMTP with STARTTLS. The API sends verification codes and the worker sends threshold alerts after verification. |
 | `AQMS_WORKER_INTERVAL_SECONDS` | Poll period in seconds, default 900. Use a period compatible with the WAQI account's quota. |
-| `VITE_TILE_URL`, `VITE_TILE_ATTRIBUTION` | Public build settings for an approved tile provider. Set them in GitHub repository variables for published Docker images. |
+| `VITE_TILE_URL`, `VITE_TILE_ATTRIBUTION` | Optional public build settings for Leaflet map tiles. Leave both blank to use the default Esri World Shaded Relief basemap, set both to override the provider, or set `VITE_TILE_URL=off` for local boundary-only fallback. Set them in GitHub repository variables to override CI Docker images. |
 
 For a new local database, run `docker compose up -d --build --wait`. Compose waits for PostgreSQL, applies migrations, seeds the geography catalogue (`python -m app.seed`), and runs the idempotent Super Admin & station seed (`python -m app.seed_admin --skip-if-unconfigured`), then starts the API, worker, and web app.
 
