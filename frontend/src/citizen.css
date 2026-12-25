@@ -396,7 +396,7 @@
 .coverage-city-meta { display: grid; gap: 1px; padding-top: 4px; font-size: .67rem; color: var(--color-muted); }
 .coverage-attribution { font-size: .75rem; color: var(--color-muted); }
 .citizen-section-heading .citizen-range { max-width: 100%; }
-.civic-table th { background: var(--color-paper); color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; }
+.civic-table th { background: var(--color-paper); color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .civic-table tbody tr.is-selected { background: var(--color-sage); }
 .staff-note-box {
   white-space: pre-wrap;
