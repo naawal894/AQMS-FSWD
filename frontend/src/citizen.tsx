@@ -177,7 +177,7 @@ function ObservationPanel({snapshot, region, province, saved, busy, onSave, navi
     <div className="monitor-report-content">
       <div className="monitor-city-identity">
         <div>
-          <h2 id="city-observation-title">{city.name}</h2>
+          <h2 id="city-observation-title" tabIndex={-1}>{city.name}</h2>
           {geography && <p>{geography}</p>}
         </div>
         {saved !== undefined && <button type="button" className="secondary" disabled={busy} onClick={onSave}>
@@ -221,10 +221,47 @@ function ObservationPanel({snapshot, region, province, saved, busy, onSave, navi
   </section>;
 }
 
+function MonitorCityList({cities, selected, regions, onChoose, navigate}: {
+  cities: Snapshot[]; selected: City; regions: Region[]; onChoose: (cityId: number) => void; navigate: CitizenNavigate;
+}) {
+  const others = cities.filter(item => item.city.id !== selected.id).map(item => ({
+    item, reading: displayedReading(item), inRegion: item.city.region_id === selected.region_id,
+  })).sort((a, b) =>
+    Number(b.inRegion) - Number(a.inRegion) || Number(Boolean(b.reading)) - Number(Boolean(a.reading)) ||
+    a.item.city.name.localeCompare(b.item.city.name)
+  ).slice(0, 5);
+  return <section className="monitor-discovery" aria-labelledby="monitor-discovery-title">
+    <div className="citizen-section-heading">
+      <h2 id="monitor-discovery-title">Other cities</h2>
+      <a href="/catalogue" onClick={event => navigateLink(event, () => navigate("/catalogue"))}>All cities</a>
+    </div>
+    {others.length === 0 && <p className="citizen-note">No other cities are available.</p>}
+    <ul>
+      {others.map(({item, reading}) => {
+        const {city} = item;
+        const band = reading ? aqiBand(reading.aqi) : undefined;
+        const region = regions.find(value => value.id === city.region_id);
+        return <li key={city.id}>
+          <a href={href("/monitor", city.id)} onClick={event => navigateLink(event, () => onChoose(city.id))}>
+            <span className="monitor-other-city">
+              <strong>{city.name}</strong>
+              {region && <small>{region.name}</small>}
+            </span>
+            <span className="monitor-other-reading">
+              {reading && <strong style={{color: band?.color}}>{reading.aqi} <span>US AQI</span></strong>}
+              <small>{freshnessLabel(item)}</small>
+            </span>
+          </a>
+        </li>;
+      })}
+    </ul>
+  </section>;
+}
+
 function Pollutants({snapshot}: {snapshot: Snapshot}) {
   const observation = displayedReading(snapshot);
   if (!observation || snapshot.display_kind === "estimate") return null;
-  if (observation.source === "PAQI_HAWANAMA") return <section className="citizen-panel">
+  if (observation.source === "PAQI_HAWANAMA") return <section className="monitor-telemetry">
     <h2>Fine particulate matter</h2>
     <p>{observation.pm25 === null ? "PM2.5 concentration unavailable." :
       <><strong>{observation.pm25}</strong> µg/m³ PM2.5</>}</p>
@@ -232,7 +269,7 @@ function Pollutants({snapshot}: {snapshot: Snapshot}) {
   </section>;
   const values = [["PM₂.₅", observation.pm25], ["PM₁₀", observation.pm10],
     ["NO₂", observation.no2], ["CO", observation.co]] as const;
-  return <section className="citizen-panel">
+  return <section className="monitor-telemetry">
     <h2>Pollutants</h2>
     {observation.dominant_pollutant && <p>Dominant pollutant <strong>{observation.dominant_pollutant.toUpperCase()}</strong></p>}
     {observation.source === "WAQI" && values.some(([, value]) => value !== null)
@@ -322,7 +359,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   function openCity(id: number) {
     navigate("/monitor", id);
     requestAnimationFrame(() => {
-      cityDetail.current?.focus({preventScroll: true});
+      cityDetail.current?.querySelector<HTMLElement>("#city-observation-title")?.focus({preventScroll: true});
     });
   }
 
@@ -401,16 +438,24 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
-          {selected ? <div ref={cityDetail} tabIndex={-1} className="monitor-city-detail">
+          {selected ? <div ref={cityDetail} className="monitor-city-detail">
             <ObservationPanel snapshot={selected} region={selectedRegion?.name} province={selectedProvince?.name}
               saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
-            <div className="citizen-primary-grid">
-              <Suspense fallback={<p role="status">Loading history.</p>}><CityHistory city={selected.city} api={api} revision={revision}
-                initialSeries={selected.display_kind === "estimate" ? "estimated" :
-                  selected.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} key={selected.city.id} /></Suspense>
-              <Suspense fallback={<p role="status">Loading forecast.</p>}><CityForecast city={selected.city} api={api} revision={revision} /></Suspense>
+            <div className="monitor-support">
+              <div className="monitor-history-column">
+                <Suspense fallback={<p role="status">Loading AQI history.</p>}>
+                  <CityHistory city={selected.city} api={api} revision={revision} monitor
+                    initialSeries={selected.display_kind === "estimate" ? "estimated" :
+                      selected.observation?.source === "PAQI_HAWANAMA" ? "hawanama" : "observed"} key={selected.city.id} />
+                </Suspense>
+                <Pollutants snapshot={selected} />
+              </div>
+              <MonitorCityList cities={catalogue.data} selected={selected.city} regions={regions.data ?? []}
+                onChoose={openCity} navigate={navigate} />
             </div>
-            <Pollutants snapshot={selected} />
+            <Suspense fallback={<p role="status">Loading forecast.</p>}>
+              <CityForecast city={selected.city} api={api} revision={revision} />
+            </Suspense>
           </div> : location.city ? <p className="citizen-notice">That city is unavailable. Choose another city.</p> : null}
         </>}
         {location.allowed && location.path === "/catalogue" && catalogue.data && <CityDirectory

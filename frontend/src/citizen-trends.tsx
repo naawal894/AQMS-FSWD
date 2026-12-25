@@ -82,8 +82,8 @@ function SeriesPicker({series, onChange}: {series: HistorySeries; onChange: (ser
   </label>;
 }
 
-export function CityHistory({city, api, revision, initialSeries = "observed"}: {
-  city: Snapshot["city"]; api: RequestApi; revision: number; initialSeries?: HistorySeries;
+export function CityHistory({city, api, revision, initialSeries = "observed", monitor = false}: {
+  city: Snapshot["city"]; api: RequestApi; revision: number; initialSeries?: HistorySeries; monitor?: boolean;
 }) {
   const [hours, setHours] = useState(72);
   const [retry, setRetry] = useState(0);
@@ -92,8 +92,17 @@ export function CityHistory({city, api, revision, initialSeries = "observed"}: {
   const estimated = series === "estimated";
   const history = useResource<Observation[]>(api, `/cities/${city.id}/history?hours=${hours}&series=${series}`, revision + retry);
   const points = observationPoints(history.data ?? []);
-  return <section className="citizen-panel" aria-label={estimated ? "Estimated AQI" : "Observed AQI"} aria-busy={history.loading}>
-    <div className="citizen-section-heading"><h2>{estimated ? "Estimated AQI" : "Observed AQI"}</h2><TimeRange hours={hours} onChange={setHours} /></div>
+  const label = estimated ? "Estimated AQI" : "Observed AQI";
+  return <section className={monitor ? "monitor-history" : "citizen-panel"} aria-label={label} aria-busy={history.loading}>
+    <div className="citizen-section-heading">
+      <h2>{monitor ? "AQI trend" : label}</h2>
+      {monitor ? <div className="monitor-ranges" role="group" aria-label="Time range">
+        {rangeOptions.map(option => <button type="button" key={option} className="secondary"
+          aria-label={`Last ${option} hours`} aria-pressed={hours === option} onClick={() => setHours(option)}>
+          {option / 24} {option === 24 ? "day" : "days"}
+        </button>)}
+      </div> : <TimeRange hours={hours} onChange={setHours} />}
+    </div>
     <SeriesPicker series={series} onChange={setSource} />
     {history.loading && <p role="status">Loading AQI history.</p>}
     {history.error && <p role="alert">Could not load AQI history.{" "}
