@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
 import { CityCards, CoverageHero } from "./coverage";
 import "./citizen.css";
@@ -13,7 +14,7 @@ const CityComparison = lazy(() => import("./citizen-trends").then(module => ({de
 const CitizenMap = lazy(() => import("./citizen-map"));
 
 const pages = {
-  "/monitor": "Air quality", "/map": "Map", "/compare": "Compare", "/favorites": "Favorites",
+  "/monitor": "Air quality", "/catalogue": "All cities", "/map": "Map", "/compare": "Compare", "/favorites": "Favorites",
   "/alerts": "Alerts", "/reports": "My reports", "/feedback": "Feedback", "/profile": "Profile",
 };
 export type CitizenPath = keyof typeof pages;
@@ -258,9 +259,9 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     });
   }
 
-  async function toggleFavorite() {
-    if (!selected || saved === undefined || busy) return;
-    const {city} = selected;
+  async function toggleFavorite(city: City) {
+    if (!favorites.data || busy) return;
+    const saved = favorites.data.some(item => item.id === city.id);
     setBusy(true); setSaveError(""); setNotice("");
     try {
       await api(`/favorites/${city.id}`, {method: saved ? "DELETE" : "POST"});
@@ -285,10 +286,10 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
     } finally { setBusy(false); }
   }
 
-  const monitoring = location.allowed && (location.path === "/monitor" || location.path === "/map" || location.path === "/compare");
+  const monitoring = location.allowed && (location.path === "/monitor" || location.path === "/map" || location.path === "/compare" || location.path === "/catalogue");
   const workflow = location.allowed && (location.path === "/alerts" || location.path === "/reports" || location.path === "/feedback" || location.path === "/profile");
   const workflowNeedsCities = location.path === "/reports" || location.path === "/alerts";
-  const primaryPages: readonly CitizenPath[] = ["/monitor", "/map", "/compare", "/favorites"];
+  const primaryPages: readonly CitizenPath[] = ["/monitor", "/catalogue", "/map", "/compare", "/favorites"];
   const renderNavigation = (paths: readonly CitizenPath[]) => paths.map(path =>
     <li key={path}><a href={path} aria-current={location.allowed && location.path === path ? "page" : undefined}
       onClick={event => navigateLink(event, () => navigate(path))}>{pages[path]}</a></li>);
@@ -328,7 +329,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
         {monitoring && catalogue.data?.length === 0 && <p className="citizen-panel">No cities are available.</p>}
         {notice && <p className="citizen-notice" role="status">{notice}</p>}
         {saveError && <p className="citizen-notice" role="alert">{saveError}</p>}
-        {location.allowed && (location.path === "/monitor" || location.path === "/favorites") && favorites.error &&
+        {location.allowed && (location.path === "/monitor" || location.path === "/favorites" || location.path === "/catalogue") && favorites.error &&
           <p className="citizen-notice" role="alert">Couldn’t load saved cities.{" "}
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
@@ -342,7 +343,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
           </section>
           {selected ? <div ref={cityDetail} tabIndex={-1} className="coverage-city-detail">
             <ObservationPanel snapshot={selected} region={regions.data?.find(region => region.id === selected.city.region_id)?.name}
-              saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite()} />
+              saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
             <div className="citizen-primary-grid">
               <Suspense fallback={<p role="status">Loading history.</p>}><CityHistory city={selected.city} api={api} revision={revision}
                 initialSeries={selected.display_kind === "estimate" ? "estimated" :
@@ -352,10 +353,13 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
             <Pollutants snapshot={selected} />
           </div> : location.city ? <p className="citizen-notice">That city is unavailable. Choose another city.</p> : null}
         </>}
+        {location.allowed && location.path === "/catalogue" && catalogue.data && <CityDirectory
+          api={api} cities={catalogue.data} regions={regions.data ?? []} provinces={provinces.data ?? []}
+          detailPath="/monitor" revision={revision} favorites={{cities: favorites.data, busy, toggle: toggleFavorite}} />}
         {location.allowed && location.path === "/map" && Boolean(catalogue.data?.length) && <MonitoringMap
           cities={catalogue.data!} selected={selected?.city.id} navigate={navigate} />}
         {location.allowed && location.path === "/compare" && Boolean(cityOptions.length) && <Suspense fallback={<p role="status">Loading comparison…</p>}>
-          <CityComparison api={api} cityOptions={cityOptions} regions={regions.data} />
+          <CityComparison key={location.city} api={api} cityOptions={cityOptions} regions={regions.data} initialCityId={location.city} />
         </Suspense>}
         {location.allowed && location.path === "/favorites" && favorites.loading && <p role="status">Loading favorites…</p>}
         {location.allowed && location.path === "/favorites" && favorites.data && <section className="citizen-panel" aria-label="Saved cities">

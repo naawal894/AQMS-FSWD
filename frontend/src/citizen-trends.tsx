@@ -155,10 +155,12 @@ export function CityForecast({city, api, revision}: {city: Snapshot["city"]; api
   </section>;
 }
 
-export function CityComparison({api, cityOptions, regions}: {
-  api: RequestApi; cityOptions: Snapshot["city"][]; regions?: Region[];
+export function CityComparison({api, cityOptions, regions, initialCityId}: {
+  api: RequestApi; cityOptions: Snapshot["city"][]; regions?: Region[]; initialCityId?: number;
 }) {
-  const [selection, setSelection] = useState<number[]>([]);
+  const [selection, setSelection] = useState<number[]>(() =>
+    initialCityId !== undefined && cityOptions.some(city => city.id === initialCityId) ? [initialCityId] : []
+  );
   const [source, setSource] = useState<HistorySeries>("hawanama");
   const [hours, setHours] = useState(72);
   const [retry, setRetry] = useState(0);

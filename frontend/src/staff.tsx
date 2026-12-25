@@ -4,6 +4,7 @@ import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
 
+import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
 import { CityCards } from "./coverage";
 
@@ -61,6 +62,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   regional_officer: [
     ["/region/incidents", "Incident inbox"],
     ["/region", "Region overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/region/advisories", "Advisories"],
@@ -69,6 +71,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   ],
   provincial_admin: [
     ["/province", "Province overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/province/incidents", "Incident summary"],
@@ -78,6 +81,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   super_admin: [
     ["/admin/requisitions", "Review requisitions"],
     ["/admin", "National overview"],
+    ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
     ["/admin/incidents", "Incident summary"],
@@ -95,7 +99,7 @@ export function defaultLandingForRole(role: string): string {
 }
 
 export function isRouteAllowedForRole(role: string, pathname: string): boolean {
-  if (pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
+  if (pathname === "/catalogue" || pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
   if (role === "citizen") {
     return ["/monitor", "/favorites", "/alerts", "/reports", "/feedback"].includes(pathname);
   }
@@ -1047,7 +1051,9 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
   const navItems = NAV_BY_ROLE[profile.role] ?? NAV_BY_ROLE.regional_officer;
   const landing = defaultLandingForRole(profile.role);
   const landingPathname = landing.split("?")[0];
-  const [mapCity, setMapCity] = useState<number>();
+  const directoryCity = Number(new URLSearchParams(window.location.search).get("city")) || undefined;
+  const [mapCity, setMapCity] = useState<number | undefined>(directoryCity);
+  const overview = profile.role === "regional_officer" ? "/region" : profile.role === "provincial_admin" ? "/province" : "/admin";
   const [pathname, setPathname] = useState(() =>
     window.location.pathname === "/" ? landingPathname : window.location.pathname
   );
@@ -1107,7 +1113,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     return roleText;
   }, [profile.role, regions.data, provinces.data]);
 
-  const isMonitoringPath = (path: string) => ["/region", "/province", "/admin", "/map", "/compare"].includes(path);
+  const isMonitoringPath = (path: string) => ["/region", "/province", "/admin", "/catalogue", "/map", "/compare"].includes(path);
   const renderNavigation = (items: typeof navItems) => items.map(([path, label]) => {
       const targetHref = path === landingPathname ? landing : path;
       return (
@@ -1166,6 +1172,8 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
               <OverviewMonitoring api={api} cities={cities} regions={regionList} provinces={provinceList}
                 profile={profile} revision={revision} navigate={navigate} />
             )}
+            {pathname === "/catalogue" && catalogue.data && <CityDirectory
+              api={api} cities={cities} regions={regionList} provinces={provinceList} detailPath={overview} revision={revision} />}
             {pathname === "/map" && (
               <section className="citizen-panel">
                 <h2>Monitored cities ({scopeBadge})</h2>
@@ -1185,7 +1193,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
             )}
             {pathname === "/compare" && (
               <Suspense fallback={<p role="status">Loading comparison…</p>}>
-                <CityComparison api={api} cityOptions={cities.map(c => c.city)} regions={regionList} />
+                <CityComparison api={api} cityOptions={cities.map(c => c.city)} regions={regionList} initialCityId={directoryCity} />
               </Suspense>
             )}
             {pathname === "/region/incidents" && <RegionalIncidentInbox api={api} cities={cities} revision={revision} />}
