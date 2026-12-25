@@ -7,7 +7,7 @@ import { CitizenDashboard } from "./citizen";
 import type { CitizenNavigate } from "./citizen";
 import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
 import type { IncidentRecord } from "./staff";
-import { BrandMark } from "./coverage";
+import { BrandMark } from "./brand";
 import "./style.css";
 import "./citizen.css";
 

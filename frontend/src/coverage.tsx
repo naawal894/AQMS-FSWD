@@ -6,10 +6,6 @@ import { aqiBand, displayedReading, freshnessLabel, sourceLabel } from "./citize
 
 const CitizenMap = lazy(() => import("./citizen-map"));
 
-export function BrandMark() {
-  return <span className="brand-mark" aria-hidden="true"><i /><i /><i /></span>;
-}
-
 type CoverageProps = {
   cities: Snapshot[];
   selected?: number;

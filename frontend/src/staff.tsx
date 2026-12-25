@@ -4,7 +4,8 @@ import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
 
-import { BrandMark, CityCards } from "./coverage";
+import { BrandMark } from "./brand";
+import { CityCards } from "./coverage";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
 const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));

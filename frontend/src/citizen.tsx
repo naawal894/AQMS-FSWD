@@ -3,7 +3,8 @@ import type { MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
-import { BrandMark, CityCards, CoverageHero } from "./coverage";
+import { BrandMark } from "./brand";
+import { CityCards, CoverageHero } from "./coverage";
 import "./citizen.css";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));

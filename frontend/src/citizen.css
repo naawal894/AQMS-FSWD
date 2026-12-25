@@ -55,10 +55,7 @@
   border-color: var(--color-rule);
 }
 .citizen-brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.3rem; font-weight: 850; letter-spacing: .055em; text-decoration: none; }
-.brand-mark { display: inline-flex; flex-direction: column; justify-content: center; gap: 4px; align-items: center; flex: 0 0 34px; width: 34px; height: 34px; border-radius: 11px; background: #90efbd; }
-.brand-mark i { display: block; width: 17px; height: 2px; background: #0c493c; border-radius: 8px; transform: rotate(-15deg); }
-.brand-mark i:nth-child(2) { width: 22px; }
-.brand-mark i:last-child { width: 12px; }
+.brand-mark { display: block; flex: none; }
 .citizen-session { min-width: 0; display: flex; align-items: center; gap: 12px; }
 .citizen-session span { min-width: 0; overflow-wrap: anywhere; }
 .citizen-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: calc(100vh - 64px); }
