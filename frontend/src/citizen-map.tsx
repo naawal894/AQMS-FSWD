@@ -1,3 +1,4 @@
+import { groupCityPoints } from "./analytics/map-groups";
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import type { Snapshot } from "./api";
@@ -152,11 +153,11 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
       : !tileUrl
         ? "Terrain tiles are turned off. Boundary view and numeric coordinate inputs remain active."
         : null;
-  const pickerClass = !tileUrl || tileError ? "citizen-map-canvas is-offline-fallback" : "citizen-map-canvas";
+
   return <>
     <p className="citizen-note">Click the map to place an incident pin, or enter exact coordinates below.</p>
     {fallbackNotice && <p className="citizen-note" role="status">{fallbackNotice}</p>}
-    <div className={pickerClass} ref={container} aria-label="Incident coordinate picker map" />
+    <div className="citizen-map-canvas" data-offline={!tileUrl || tileError} ref={container} aria-label="Incident coordinate picker map" />
   </>;
 }
 
@@ -191,60 +192,21 @@ function markerAccessibleTitle(item: Snapshot) {
     : `${item.city.name}, No reading available`;
 }
 
-function computeFullBadgeIds(cities: Snapshot[], selected: number | undefined, zoom: number) {
-  const full = new Set<number>();
-  if (selected !== undefined) full.add(selected);
-  if (zoom >= 10.5) {
-    for (const item of cities) {
-      if (item.city.latitude !== null && item.city.longitude !== null) full.add(item.city.id);
-    }
-    return full;
-  }
-  const cellSize = zoom < 6.2 ? 1.05 : zoom < 7.2 ? 0.55 : zoom < 8.5 ? 0.25 : 0.14;
-  const occupied = new Set<string>();
-  const ranked = cities
-    .filter(({city}) => city.latitude !== null && city.longitude !== null)
-    .slice()
-    .sort((a, b) => {
-      const aSel = Number(a.city.id === selected);
-      const bSel = Number(b.city.id === selected);
-      if (aSel !== bSel) return bSel - aSel;
-      const aMeas = Number(a.display_kind !== "estimate" && Boolean(a.observation));
-      const bMeas = Number(b.display_kind !== "estimate" && Boolean(b.observation));
-      if (aMeas !== bMeas) return bMeas - aMeas;
-      const aAqi = displayedReading(a)?.aqi ?? -1;
-      const bAqi = displayedReading(b)?.aqi ?? -1;
-      if (aAqi !== bAqi) return bAqi - aAqi;
-      return a.city.name.localeCompare(b.city.name);
-    });
-  for (const item of ranked) {
-    const lat = item.city.latitude!;
-    const lng = item.city.longitude!;
-    const cellKey = `${Math.floor(lat / cellSize)}:${Math.floor(lng / cellSize)}`;
-    if (!occupied.has(cellKey)) {
-      occupied.add(cellKey);
-      full.add(item.city.id);
-    }
-  }
-  return full;
-}
-
-function buildMarkerIcon(item: Snapshot, isSelected: boolean, isFull: boolean, showLabel: boolean) {
+function buildMarkerIcon(item: Snapshot, isSelected: boolean, showLabel: boolean) {
   const observation = displayedReading(item);
   const band = observation ? aqiBand(observation.aqi) : undefined;
   const isEstimate = item.display_kind === "estimate" || item.freshness === "cached";
   const classes = ["aqi-pin"];
-  if (!isFull) classes.push("aqi-pin--dot");
   if (isSelected) classes.push("aqi-pin--selected");
   if (isEstimate && observation) classes.push("aqi-pin--estimate");
   if (!observation) classes.push("aqi-pin--unavailable");
-  if (showLabel && isFull) classes.push("aqi-pin--labeled");
+  if (showLabel) classes.push("aqi-pin--labeled");
   const bg = observation ? band?.color ?? "#53677a" : "";
   const style = observation ? ` style="background:${bg}"` : "";
-  const value = isFull ? (observation ? String(Math.round(observation.aqi)) : "—") : "";
-  const label = showLabel && isFull ? `<span class="aqi-pin-name">${escapeHtml(item.city.name)}</span>` : "";
+  const value = observation ? String(Math.round(observation.aqi)) : "—";
+  const label = showLabel ? `<span class="aqi-pin-name">${escapeHtml(item.city.name)}</span>` : "";
   const html = `<span class="${classes.join(" ")}"${style}>${value}</span>${label}`;
-  const iconSize: [number, number] = isFull ? (isSelected ? [46, 28] : [40, 24]) : [24, 24];
+  const iconSize: [number, number] = isSelected ? [46, 28] : [40, 24];
   return L.divIcon({
     className: "aqi-marker",
     html,
@@ -276,7 +238,7 @@ export default function CitizenMap({
   const mapRef = useRef<L.Map | null>(null);
   const boundaryRef = useRef<L.GeoJSON | null>(null);
   const markerLayerRef = useRef<L.LayerGroup | null>(null);
-  const markersRef = useRef(new Map<number, L.Marker>());
+
   const citiesRef = useRef(cities);
   const lastFlownIdRef = useRef<number | undefined>(undefined);
   const select = useRef(onSelect);
@@ -303,7 +265,8 @@ export default function CitizenMap({
       maxZoom: 17,
       zoomSnap: 0.25,
       zoomDelta: 0.75,
-      wheelPxPerZoomLevel: 80,
+      wheelPxPerZoomLevel: 60,
+      wheelDebounceTime: 32,
     });
     if (tileUrl && attribution) {
       L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
@@ -341,7 +304,7 @@ export default function CitizenMap({
     return () => {
       map.off("zoomend", onZoomEnd);
       resize.disconnect();
-      markersRef.current = new Map();
+
       markerLayerRef.current = null;
       boundaryRef.current = null;
       mapRef.current = null;
@@ -350,61 +313,58 @@ export default function CitizenMap({
   }, [hasLocations, overview, tileUrl, attribution, maxNativeZoom, maxZoom]);
 
   useEffect(() => {
-    const markerLayer = markerLayerRef.current;
-    if (!markerLayer) return;
-    const activeIds = new Set<number>();
-    const fullBadgeIds = computeFullBadgeIds(cities, selected, zoom);
-    const markers = markersRef.current;
-
-    for (const item of cities) {
-      const {city} = item;
-      if (city.latitude === null || city.longitude === null) continue;
-      activeIds.add(city.id);
-      const point: L.LatLngTuple = [city.latitude, city.longitude];
-      const isSelected = city.id === selected;
-      const isFull = fullBadgeIds.has(city.id);
-      const showLabel = zoom >= 8.5 || isSelected;
-      const icon = buildMarkerIcon(item, isSelected, isFull, showLabel);
-      const tooltipText = markerTooltipText(item);
-      const titleText = markerAccessibleTitle(item);
-      const zIndexOffset = isSelected ? 1000 : isFull ? 300 : 100;
-
-      let marker = markers.get(city.id);
-      if (!marker) {
-        marker = L.marker(point, {icon, keyboard: true, title: titleText, zIndexOffset});
-        marker.bindTooltip(tooltipText, {direction: "top", offset: [0, -10]});
-        marker.on("click", () => select.current(city.id));
-        marker.addTo(markerLayer);
-        markers.set(city.id, marker);
-      } else {
-        marker.setLatLng(point);
-        marker.setIcon(icon);
-        marker.setZIndexOffset(zIndexOffset);
-        marker.setTooltipContent(tooltipText);
-        const el = marker.getElement();
-        if (el) {
-          el.setAttribute("title", titleText);
-          el.setAttribute("aria-label", titleText);
+    const layer = markerLayerRef.current;
+    const map = mapRef.current;
+    if (!map || !layer) return;
+    const byId = new Map(cities.map(item => [item.city.id, item]));
+    const points = cities.flatMap(({city}) => {
+      if (city.latitude === null || city.longitude === null) return [];
+      const {x, y} = map.project([city.latitude, city.longitude], zoom);
+      return [{id: city.id, x, y}];
+    });
+    const groups = groupCityPoints(points, zoom >= map.getMaxZoom() ? 0 : 54);
+    layer.clearLayers();
+    for (const group of groups) {
+      const multiple = group.ids.length > 1;
+      const item = byId.get(group.ids[0])!;
+      const isSelected = selected !== undefined && group.ids.includes(selected);
+      const center = map.unproject([group.x, group.y], zoom);
+      const title = multiple ? `Zoom in to explore ${group.ids.length} cities` : markerAccessibleTitle(item);
+      const icon = multiple ? L.divIcon({
+        className: "aqi-marker",
+        html: `<span class="city-count${isSelected ? " contains-selection" : ""}">${group.ids.length}</span>`,
+        iconSize: [44, 44],
+      }) : buildMarkerIcon(item, isSelected, isSelected);
+      const marker = L.marker(center, {icon, keyboard: true, title, zIndexOffset: isSelected ? 1000 : 300});
+      const tip = document.createElement("span");
+      tip.textContent = multiple ? title : markerTooltipText(item);
+      marker.bindTooltip(tip, {direction: "top", offset: [0, -12]});
+      if (!multiple && !suppressPopup) marker.bindPopup(tip.cloneNode(true) as HTMLElement);
+      const activate = () => {
+        if (!multiple) {
+          select.current(item.city.id);
+          return;
         }
-      }
-      if (suppressPopup) {
-        if (marker.getPopup()) marker.unbindPopup();
-      } else {
-        const popup = document.createElement("span");
-        popup.textContent = tooltipText;
-        if (marker.getPopup()) {
-          marker.setPopupContent(popup);
-        } else {
-          marker.bindPopup(popup);
+        const bounds = L.latLngBounds(group.ids.map(id => {
+          const city = byId.get(id)!.city;
+          return L.latLng(city.latitude!, city.longitude!);
+        }));
+        const nextZoom = Math.min(map.getMaxZoom(), Math.max(map.getZoom() + 1,
+          map.getBoundsZoom(bounds, false, L.point(90, 90))));
+        map.stop();
+        map.setView(bounds.getCenter(), nextZoom, {animate: !prefersReducedMotion()});
+        map.getContainer().focus({preventScroll: true});
+      };
+      marker.on("click", activate).addTo(layer);
+      const el = marker.getElement();
+      el?.setAttribute("aria-label", title);
+      el?.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) activate();
         }
-      }
-    }
-
-    for (const [id, marker] of markers) {
-      if (!activeIds.has(id)) {
-        markerLayer.removeLayer(marker);
-        markers.delete(id);
-      }
+      });
     }
   }, [cities, selected, zoom, suppressPopup, mapVersion]);
 
@@ -419,7 +379,7 @@ export default function CitizenMap({
     const item = citiesRef.current.find(({city}) => city.id === selected);
     if (!item || item.city.latitude === null || item.city.longitude === null) return;
     const target: L.LatLngTuple = [item.city.latitude, item.city.longitude];
-    const targetZoom = Math.min(10.5, Math.max(map.getZoom(), 8.5));
+    const targetZoom = Math.max(map.getZoom(), 10.5);
     lastFlownIdRef.current = selected;
     map.stop();
     if (prefersReducedMotion()) {
@@ -467,20 +427,17 @@ export default function CitizenMap({
   }, [expanded]);
 
   if (!hasLocations) return <p className="citizen-note">City locations are unavailable. Use the city list below.</p>;
-  const mapClass = [
-    "citizen-map-canvas",
-    overview ? "coverage-map" : "pakistan-map",
-    expanded ? "is-expanded" : "",
-    !tileUrl || tileError ? "is-offline-fallback" : "",
-  ].filter(Boolean).join(" ");
+  // Leaflet owns extra classes on this element. Toggle visual states via data attributes.
+  const mapClass = overview ? "citizen-map-canvas coverage-map" : "citizen-map-canvas pakistan-map";
   const notice = tileError
     ? "Terrain tiles couldn’t load. Pakistan boundaries and city markers remain active."
     : mode === "unattributed"
       ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Using local boundary view."
       : null;
   return <>
+    <p className="citizen-note map-hint">Circles count cities. Select a circle or zoom in to see individual AQI readings.</p>
     {notice && <p className="citizen-note" role="status">{notice}</p>}
-    <div className={mapClass}
+    <div className={mapClass} data-expanded={expanded} data-offline={!tileUrl || tileError}
       ref={container} aria-label="Pakistan map of monitored city locations" />
   </>;
 }
