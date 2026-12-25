@@ -695,7 +695,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
                 city={selected.city}
                 api={api}
                 revision={revision}
-                headlineSource={displayedReading(selected) ? sourceLabel(displayedReading(selected)!.source) : undefined}
+                headlineSource={displayedReading(selected)?.source}
               />
             </Suspense>
           </div> : location.city ? <p className="citizen-notice">That city is unavailable. Choose another city.</p> : null}

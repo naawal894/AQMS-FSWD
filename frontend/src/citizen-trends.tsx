@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { CartesianGrid, Line, LineChart, ReferenceArea, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 import { epoch, timestamp } from "./api";
 import type { Observation, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, sourceLabel, useResource } from "./citizen-data";
 import {
   availableMetrics,
   compareCityHistories,
@@ -364,7 +364,7 @@ export function CityForecast({
   const forecastSummary = summarizeForecast(points, value => aqiBand(value)?.label ?? "Unknown");
   const lastObservedMs = run ? epoch(run.last_observed_at) : NaN;
   const nowMs = Date.now();
-  const separateSource = Boolean(run && headlineSource && headlineSource !== forecastSourceLabel);
+  const separateSource = run && headlineSource && headlineSource !== (run.source ?? "WAQI");
 
   const byTime = new Map<number, {time: number; observedAqi: number | null; predictedAqi: number | null}>();
   for (const pt of insertGapBreaks(observedSamples)) {
@@ -408,7 +408,7 @@ export function CityForecast({
     </div>
     {separateSource && (
       <p className="citizen-note">
-        Forecasts use {forecastSourceLabel} hourly history (separate from the current {headlineSource} headline).
+        The current reading comes from {sourceLabel(headlineSource)}. This forecast uses {forecastSourceLabel} history.
       </p>
     )}
     {forecast.loading && <p role="status">Loading forecast…</p>}
@@ -416,14 +416,15 @@ export function CityForecast({
       <button className="secondary" onClick={() => setRetry(value => value + 1)}>Try again</button></p>}
     {forecast.data?.status === "unavailable" && (
       <p className="citizen-note">
-        No recent forecast yet. Published Ridge forecasts require 240 consecutive hourly readings (WAQI, PAQI Hawanama,
-        or Open-Meteo CAMS) with a latest observation under 3 hours old.
+        {city.name}’s {hours}-hour forecast is unavailable. {forecast.data.reason}
+        {" "}<button type="button" className="secondary" onClick={() => setRetry(value => value + 1)}>Check again</button>
       </p>
     )}
     {run && points.length === 0 && <p className="citizen-note">No forecast points are available for this horizon.</p>}
     {run && points.length > 0 && <>
       <p className="citizen-note">
-        Solid line: {forecastSourceLabel} history. Dashed line: Ridge Regression forecast. Issued {timestamp(run.issued_at)}.
+        The solid line shows {forecastSourceLabel} {historySeries === "estimated" ? "estimates" : "readings"}.
+        {" "}The dashed line shows the {hours}-hour Ridge forecast for {city.name}.
       </p>
       <div className="history-summary-grid forecast-summary-grid" role="group" aria-label="Forecast summary">
         <div className="history-stat-card">
@@ -472,13 +473,13 @@ export function CityForecast({
               minTickGap={36} tick={{fontSize: 12}} tickFormatter={value => tick.format(Number(value))} />
             <YAxis width={46} domain={[0, yMax]} tick={{fontSize: 12}} />
             {Number.isFinite(lastObservedMs) && lastObservedMs >= minTime && lastObservedMs <= maxTime && (
-              <ReferenceLine x={lastObservedMs} stroke="#203b5d" strokeDasharray="3 3" label={{value: "Last obs", position: "insideTopLeft", fontSize: 11}} />
+              <ReferenceLine x={lastObservedMs} stroke="#203b5d" strokeDasharray="3 3" label={{value: "Last input", position: "insideBottomRight", fontSize: 11}} />
             )}
             {nowMs >= minTime && nowMs <= maxTime && (
-              <ReferenceLine x={nowMs} stroke="#904319" strokeDasharray="3 3" label={{value: "Now", position: "insideTopRight", fontSize: 11}} />
+              <ReferenceLine x={nowMs} stroke="#904319" strokeDasharray="3 3" label={{value: "Now", position: "insideTopLeft", fontSize: 11}} />
             )}
             <Tooltip labelFormatter={value => timestamp(new Date(Number(value)).toISOString())} />
-            <Line dataKey="observedAqi" name={`Observed ${forecastSourceLabel} AQI`} stroke="#203b5d" strokeWidth={2.2}
+            <Line dataKey="observedAqi" name={historySeries === "estimated" ? "CAMS estimate" : `Observed ${forecastSourceLabel} AQI`} stroke="#203b5d" strokeWidth={2.2}
               dot={{r: 2}} connectNulls={false} isAnimationActive={false} />
             <Line dataKey="predictedAqi" name="Predicted AQI" stroke="#624684" strokeWidth={2.2} strokeDasharray="6 4"
               dot={{r: 2.5}} connectNulls={false} isAnimationActive={false} />
@@ -487,7 +488,8 @@ export function CityForecast({
       </div>
       <DataTable series={[{name: city.name, points: tablePoints, color: "#624684"}]} column="Predicted AQI" />
       <details><summary>Forecast method and evaluation</summary>
-        <p>Model {run.version} · Last observation {timestamp(run.last_observed_at)}</p>
+        <p>Model {run.version} · Last input {timestamp(run.last_observed_at)}</p>
+        {historySeries === "estimated" && <p>Errors are measured against held-out CAMS estimates, not ground station readings.</p>}
         {run.evaluation && (
           <>
             <p>

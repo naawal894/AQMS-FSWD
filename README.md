@@ -251,13 +251,26 @@ and [Open-Meteo CAMS estimates](https://open-meteo.com/en/docs/air-quality-api).
 requires a key for this non-commercial setup. The optional WAQI token and verified station mappings
 continue to enable direct station readings and WAQI-based alerts, advisories and AQMS forecasts.
 
-Apply the existing migrations and seed the eight cities before starting the worker.
+Apply the existing migrations and seed the reviewed city catalogue before starting the worker.
 
 ```powershell
 npm run migrate
 npm run seed
 npm run dev:all
 ```
+
+For the live forecast demo, keep `npm run dev:all` running. `npm run dev` starts
+only the API and frontend. The worker also processes alerts, so use a local mail
+capture for rehearsals. The first polling cycle may take longer while the
+worker retrieves past CAMS estimates and trains a separate Ridge model per city.
+Refresh the monitor after publication.
+
+The **24-hour and 48-hour** selectors control prediction length. Training needs
+**10 consecutive days** of hourly history from one source, ending within the last
+three hours. The worker tries the mapped WAQI station, then PAQI Hawanama, then
+Open-Meteo CAMS. A CAMS-based prediction forecasts a model estimate. Its scores
+measure agreement with held-out CAMS estimates, not ground-station accuracy.
+See [forecast publication](docs/forecast-response-contract.md) for the API contract.
 
 Use the project virtual environment for these commands. To check each new provider from the same
 machine or container as the worker, run `python -m app.ingest_hawanama` and
