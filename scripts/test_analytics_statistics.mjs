@@ -3,9 +3,13 @@ import test from "node:test";
 import {
   HOUR_MS,
   availableMetrics,
+  compareCityHistories,
+  detectStatisticalAnomaly,
   formatPktDateKey,
   hourlySamples,
   insertGapBreaks,
+  persistenceErrorReduction,
+  summarizeForecast,
   summarizeHistory,
 } from "../frontend/src/analytics/statistics.ts";
 
@@ -159,4 +163,108 @@ test("availableMetrics preserves source-specific units honestly", () => {
       ["no2", "WAQI sub-index"],
     ],
   );
+});
+
+test("compareCityHistories intersects overlapping buckets accurately", () => {
+  const a = hourlySamples([
+    obs("2026-12-25T08:00:00Z", 100),
+    obs("2026-12-25T09:00:00Z", 160),
+  ]);
+  const b = hourlySamples([
+    obs("2026-12-25T09:00:00Z", 120),
+    obs("2026-12-25T10:00:00Z", 180),
+  ]);
+  const result = compareCityHistories(
+    [
+      { id: 1, name: "City A", color: "#203b5d", samples: a },
+      { id: 2, name: "City B", color: "#904319", samples: b },
+    ],
+    150,
+  );
+  assert.equal(result.commonBuckets.length, 1);
+  assert.equal(result.cities[0].mean, 160);
+  assert.equal(result.cities[1].mean, 120);
+  assert.equal(result.cities[0].aboveThreshold, 1);
+  assert.equal(result.cities[1].aboveThreshold, 0);
+  assert.deepEqual(result.ranking, [2, 1]);
+});
+
+test("compareCityHistories omits ranking when overlap is empty or a city is missing", () => {
+  const a = hourlySamples([obs("2026-12-25T08:00:00Z", 100)]);
+  const b = hourlySamples([obs("2026-12-25T12:00:00Z", 180)]);
+  const noOverlap = compareCityHistories([
+    { id: 1, name: "City A", color: "#203b5d", samples: a },
+    { id: 2, name: "City B", color: "#904319", samples: b },
+  ]);
+  assert.equal(noOverlap.commonBuckets.length, 0);
+  assert.deepEqual(noOverlap.ranking, []);
+  assert.equal(noOverlap.cities[0].latest?.value, 100);
+  assert.equal(noOverlap.cities[1].latest?.value, 180);
+  assert.equal(noOverlap.cities[0].mean, null);
+
+  const singlePopulated = compareCityHistories([
+    { id: 1, name: "City A", color: "#203b5d", samples: a },
+    { id: 2, name: "City B", color: "#904319", samples: [] },
+  ]);
+  assert.deepEqual(singlePopulated.ranking, []);
+  assert.equal(singlePopulated.cities[1].latest, null);
+});
+
+test("persistenceErrorReduction and summarizeForecast handle valid, worse, zero, and tied cases", () => {
+  assert.equal(persistenceErrorReduction(15, 20), 25);
+  assert.equal(persistenceErrorReduction(25, 20), -25);
+  assert.equal(persistenceErrorReduction(15, 0), null);
+  assert.equal(persistenceErrorReduction(15, null), null);
+  assert.equal(persistenceErrorReduction(15, undefined), null);
+
+  const band = (v) => (v <= 100 ? "Moderate" : v <= 150 ? "USG" : "Unhealthy");
+  const summary = summarizeForecast(
+    [
+      { time: Date.parse("2026-12-25T10:00:00Z"), predictedAqi: 90 },
+      { time: Date.parse("2026-12-25T11:00:00Z"), predictedAqi: 180 },
+      { time: Date.parse("2026-12-25T12:00:00Z"), predictedAqi: 180 },
+      { time: Date.parse("2026-12-25T13:00:00Z"), predictedAqi: 120 },
+    ],
+    band,
+  );
+  assert.equal(summary.pointCount, 4);
+  assert.equal(summary.min, 90);
+  assert.equal(summary.max, 180);
+  assert.equal(summary.peakTime, Date.parse("2026-12-25T11:00:00Z"));
+  assert.equal(summary.transitions.length, 2);
+  assert.equal(summary.transitions[0].toBand, "Unhealthy");
+  assert.equal(summary.transitions[1].toBand, "USG");
+});
+
+test("detectStatisticalAnomaly detects elevated rises and suppresses unreliable cases", () => {
+  const baseStart = Date.parse("2026-12-24T10:00:00Z");
+  const makeBaseline = (vals) => vals.map((v, i) => obs(new Date(baseStart + i * HOUR_MS).toISOString(), v));
+  const nowMs = baseStart + 25 * HOUR_MS;
+
+  const fluctuating = Array.from({ length: 24 }, (_, i) => (i % 2 === 0 ? 95 : 105));
+  const elevated = detectStatisticalAnomaly(hourlySamples(makeBaseline([...fluctuating, 150])), nowMs);
+  assert.equal(elevated.status, "elevated");
+  assert.ok(elevated.zScore > 2);
+  assert.equal(elevated.baselineCount, 24);
+
+  const normal = detectStatisticalAnomaly(hourlySamples(makeBaseline([...fluctuating, 108])), nowMs);
+  assert.equal(normal.status, "normal");
+
+  const short = detectStatisticalAnomaly(
+    hourlySamples(makeBaseline(fluctuating.slice(0, 12))),
+    baseStart + 12 * HOUR_MS,
+  );
+  assert.equal(short.status, "suppressed");
+  assert.equal(short.reason, "insufficient_baseline");
+
+  const constant = detectStatisticalAnomaly(hourlySamples(makeBaseline([...Array(24).fill(100), 150])), nowMs);
+  assert.equal(constant.status, "suppressed");
+  assert.equal(constant.reason, "low_variance");
+
+  const stale = detectStatisticalAnomaly(
+    hourlySamples(makeBaseline([...fluctuating, 150])),
+    nowMs + 20 * HOUR_MS,
+  );
+  assert.equal(stale.status, "suppressed");
+  assert.equal(stale.reason, "stale");
 });

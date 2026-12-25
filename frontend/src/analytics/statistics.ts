@@ -242,3 +242,239 @@ export function insertGapBreaks(
   }
   return output;
 }
+
+export type ComparisonInput = {
+  id: number;
+  name: string;
+  color: string;
+  samples: readonly HourlySample[];
+};
+
+export type ComparisonCityStats = {
+  id: number;
+  name: string;
+  color: string;
+  totalSamples: number;
+  latest: HourlySample | null;
+  overlapCount: number;
+  mean: number | null;
+  min: number | null;
+  max: number | null;
+  peakTime: number | null;
+  aboveThreshold: number | null;
+  change: ComparableChange | null;
+};
+
+export type ComparisonResult = {
+  threshold: number;
+  commonBuckets: number[];
+  cities: ComparisonCityStats[];
+  ranking: number[];
+};
+
+export function compareCityHistories(
+  series: readonly ComparisonInput[],
+  threshold = 150,
+): ComparisonResult {
+  const populated = series.filter(item => item.samples.length > 0);
+  let commonBuckets: number[] = [];
+  if (populated.length >= 2) {
+    const firstSet = new Set(populated[0].samples.map(sample => sample.bucket));
+    for (let i = 1; i < populated.length; i += 1) {
+      const otherSet = new Set(populated[i].samples.map(sample => sample.bucket));
+      for (const bucket of Array.from(firstSet)) {
+        if (!otherSet.has(bucket)) firstSet.delete(bucket);
+      }
+    }
+    commonBuckets = Array.from(firstSet).sort((a, b) => a - b);
+  }
+  const commonSet = new Set(commonBuckets);
+
+  const cities: ComparisonCityStats[] = series.map(item => {
+    const sorted = item.samples.slice().sort((a, b) => a.time - b.time);
+    const latest = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+    if (commonSet.size === 0 || sorted.length === 0) {
+      return {
+        id: item.id,
+        name: item.name,
+        color: item.color,
+        totalSamples: sorted.length,
+        latest,
+        overlapCount: 0,
+        mean: null,
+        min: null,
+        max: null,
+        peakTime: null,
+        aboveThreshold: null,
+        change: null,
+      };
+    }
+    const overlapping = sorted.filter(sample => commonSet.has(sample.bucket));
+    const summary = summarizeHistory(overlapping, Math.max(1, commonSet.size), threshold);
+    return {
+      id: item.id,
+      name: item.name,
+      color: item.color,
+      totalSamples: sorted.length,
+      latest,
+      overlapCount: summary.count,
+      mean: summary.mean,
+      min: summary.min,
+      max: summary.max,
+      peakTime: summary.peakTime,
+      aboveThreshold: summary.aboveThreshold,
+      change: summary.change,
+    };
+  });
+
+  const ranking = commonBuckets.length > 0
+    ? cities
+        .filter((city): city is ComparisonCityStats & { mean: number } => city.mean !== null)
+        .slice()
+        .sort((a, b) => a.mean - b.mean || a.name.localeCompare(b.name))
+        .map(city => city.id)
+    : [];
+
+  return { threshold, commonBuckets, cities, ranking };
+}
+
+export type ForecastTransition = {
+  time: number;
+  fromBand: string;
+  toBand: string;
+  predictedAqi: number;
+};
+
+export type ForecastSummary = {
+  pointCount: number;
+  min: number | null;
+  max: number | null;
+  peakTime: number | null;
+  initialBand: string | null;
+  transitions: ForecastTransition[];
+};
+
+export function persistenceErrorReduction(
+  modelMae: number,
+  persistenceMae?: number | null,
+): number | null {
+  if (
+    typeof modelMae !== "number" ||
+    !Number.isFinite(modelMae) ||
+    typeof persistenceMae !== "number" ||
+    !Number.isFinite(persistenceMae) ||
+    persistenceMae <= 0
+  ) {
+    return null;
+  }
+  return ((persistenceMae - modelMae) / persistenceMae) * 100;
+}
+
+export function summarizeForecast(
+  points: readonly { time: number; predictedAqi: number }[],
+  bandLabel: (aqi: number) => string,
+): ForecastSummary {
+  const sorted = points
+    .filter(pt => Number.isFinite(pt.time) && Number.isFinite(pt.predictedAqi))
+    .slice()
+    .sort((a, b) => a.time - b.time);
+
+  if (sorted.length === 0) {
+    return {
+      pointCount: 0,
+      min: null,
+      max: null,
+      peakTime: null,
+      initialBand: null,
+      transitions: [],
+    };
+  }
+
+  let min = sorted[0].predictedAqi;
+  let max = sorted[0].predictedAqi;
+  let peakTime = sorted[0].time;
+  const initialBand = bandLabel(sorted[0].predictedAqi);
+  let previousBand = initialBand;
+  const transitions: ForecastTransition[] = [];
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    const point = sorted[i];
+    if (point.predictedAqi < min) min = point.predictedAqi;
+    if (point.predictedAqi > max) {
+      max = point.predictedAqi;
+      peakTime = point.time;
+    }
+    if (i > 0) {
+      const nextBand = bandLabel(point.predictedAqi);
+      if (nextBand !== previousBand) {
+        transitions.push({
+          time: point.time,
+          fromBand: previousBand,
+          toBand: nextBand,
+          predictedAqi: point.predictedAqi,
+        });
+        previousBand = nextBand;
+      }
+    }
+  }
+
+  return {
+    pointCount: sorted.length,
+    min,
+    max,
+    peakTime,
+    initialBand,
+    transitions,
+  };
+}
+
+export type AnomalyResult =
+  | { status: "suppressed"; reason: "empty" | "stale" | "insufficient_baseline" | "non_positive_mean" | "low_variance" }
+  | {
+      status: "normal" | "elevated";
+      latest: HourlySample;
+      baselineMean: number;
+      baselineStdDev: number;
+      baselineCount: number;
+      zScore: number;
+      deltaFromMean: number;
+    };
+
+export function detectStatisticalAnomaly(
+  samples: readonly HourlySample[],
+  nowMs = Date.now(),
+  staleMaxHours = 6,
+): AnomalyResult {
+  if (samples.length === 0) return { status: "suppressed", reason: "empty" };
+  const sorted = samples.slice().sort((a, b) => a.time - b.time);
+  const latest = sorted[sorted.length - 1];
+  if (nowMs - latest.time > staleMaxHours * HOUR_MS) {
+    return { status: "suppressed", reason: "stale" };
+  }
+
+  const baseline = sorted.filter(
+    sample => sample.bucket >= latest.bucket - 24 && sample.bucket <= latest.bucket - 1,
+  );
+  if (baseline.length < 18) {
+    return { status: "suppressed", reason: "insufficient_baseline" };
+  }
+
+  const mean = baseline.reduce((sum, item) => sum + item.value, 0) / baseline.length;
+  if (mean <= 0) return { status: "suppressed", reason: "non_positive_mean" };
+
+  const variance = baseline.reduce((sum, item) => sum + (item.value - mean) ** 2, 0) / baseline.length;
+  const stdDev = Math.sqrt(variance);
+  if (stdDev < 1) return { status: "suppressed", reason: "low_variance" };
+
+  const deltaFromMean = latest.value - mean;
+  const zScore = deltaFromMean / stdDev;
+  return {
+    status: zScore > 2 ? "elevated" : "normal",
+    latest,
+    baselineMean: mean,
+    baselineStdDev: stdDev,
+    baselineCount: baseline.length,
+    zScore,
+    deltaFromMean,
+  };
+}
