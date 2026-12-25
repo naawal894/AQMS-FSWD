@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.aqi_provider_data import CURRENT_MAX_AGE, HAWANAMA_SOURCE, store_city_readings
+from app.city_catalogue import CATALOGUE
 from app.database import SessionLocal
 from app.models import City, Province, Region
 from app.waqi_storage import safe_number
@@ -16,16 +17,9 @@ from app.waqi_storage import safe_number
 BASE_URL = "https://hawanama-152782825429.asia-south1.run.app"
 logger = logging.getLogger(__name__)
 CITY_FEEDS = {
-    ("Abbottabad", "Khyber Pakhtunkhwa"): ("abbottabad", "Khyber Pakhtunkhwa"),
-    ("Attock", "Punjab"): ("attock-city", "Punjab"),
-    ("Faisalabad", "Punjab"): ("faisalabad", "Punjab"),
-    ("Islamabad", "Islamabad Capital Territory"): ("islamabad", "Islamabad"),
-    ("Karachi", "Sindh"): ("karachi", "Sindh"),
-    ("Lahore", "Punjab"): ("lahore", "Punjab"),
-    ("Mansehra", "Khyber Pakhtunkhwa"): ("mansehra", "Khyber Pakhtunkhwa"),
-    ("Rawalpindi", "Punjab"): ("rawalpindi", "Punjab"),
+    entry.locality: (entry.provider_id, entry.provider_slug, entry.provider_state)
+    for entry in CATALOGUE if entry.status in {"retained", "verified"} and entry.provider_id is not None
 }
-
 
 def parse_observation(city_id: int, item: dict, fetched_at: datetime) -> dict | None:
     aqi = safe_number(item.get("avg_aqi"))
@@ -50,11 +44,11 @@ def ingest_hawanama(*, transport: httpx.BaseTransport | None = None) -> int:
     if getenv("AQMS_HAWANAMA", "true").strip().lower() in {"0", "false", "no"}:
         return 0
     with SessionLocal() as db:
-        cities = db.execute(select(City.id, City.name, Province.name).join(
-            Region, City.region_id == Region.id
-        ).join(Province, Region.province_id == Province.id)).all()
-    targets = {CITY_FEEDS[name, province]: city_id for city_id, name, province in cities
-               if (name, province) in CITY_FEEDS}
+        cities = db.execute(select(City.id, Province.name, Region.name, City.name).select_from(City)
+                            .join(Region, City.region_id == Region.id)
+                            .join(Province, Region.province_id == Province.id)).all()
+    targets = {CITY_FEEDS[province, region, name]: city_id for city_id, province, region, name in cities
+               if (province, region, name) in CITY_FEEDS}
     if not targets:
         return 0
     try:
@@ -75,10 +69,10 @@ def ingest_hawanama(*, transport: httpx.BaseTransport | None = None) -> int:
     for item in items:
         if not isinstance(item, dict) or item.get("country") != "Pakistan":
             continue
-        slug, state = item.get("slug"), item.get("state")
-        if not isinstance(slug, str) or not isinstance(state, str):
+        provider_id, slug, state = item.get("id"), item.get("slug"), item.get("state")
+        if type(provider_id) is not int or not isinstance(slug, str) or not isinstance(state, str):
             continue
-        city_id = targets.get((slug, state))
+        city_id = targets.get((provider_id, slug, state))
         if city_id is None:
             continue
         record = parse_observation(city_id, item, fetched_at)

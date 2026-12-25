@@ -14,6 +14,7 @@ from app.models import AQIReading, City
 from app.waqi_storage import safe_number
 
 BASE_URL = "https://air-quality-api.open-meteo.com"
+BATCH_SIZE = 25
 logger = logging.getLogger(__name__)
 
 
@@ -57,31 +58,36 @@ def ingest_estimates(*, transport: httpx.BaseTransport | None = None) -> int:
     if not cities:
         return 0
 
-    try:
-        with httpx.Client(base_url=BASE_URL, timeout=10, transport=transport) as client:
-            response = client.get("/v1/air-quality", params={
-                "latitude": ",".join(str(city.latitude) for city in cities),
-                "longitude": ",".join(str(city.longitude) for city in cities),
-                "current": "us_aqi", "domains": "cams_global", "timezone": "GMT",
-            })
-            response.raise_for_status()
-            results = response.json()
-    except (httpx.HTTPError, ValueError):
-        logger.warning("CAMS model estimates could not be fetched")
-        return len(cities)
-
-    if isinstance(results, dict) and len(cities) == 1:
-        results = [results]
-    if not isinstance(results, list) or len(results) != len(cities):
-        logger.warning("CAMS response does not match the requested cities")
-        return len(cities)
-    fetched_at = datetime.now(timezone.utc)
     records = []
-    for index, (city, result) in enumerate(zip(cities, results, strict=True)):
-        if not isinstance(result, dict) or result.get("location_id", index) != index:
-            continue
-        if (record := parse_estimate(result, city, fetched_at)) is not None:
-            records.append(record)
+    with httpx.Client(base_url=BASE_URL, timeout=10, transport=transport) as client:
+        for start in range(0, len(cities), BATCH_SIZE):
+            batch = cities[start:start + BATCH_SIZE]
+            try:
+                response = client.get("/v1/air-quality", params={
+                    "latitude": ",".join(str(city.latitude) for city in batch),
+                    "longitude": ",".join(str(city.longitude) for city in batch),
+                    "current": "us_aqi", "domains": "cams_global", "timezone": "GMT",
+                })
+                if response.status_code == 429:
+                    logger.warning("CAMS rate limit reached; ending this poll")
+                    break
+                response.raise_for_status()
+                results = response.json()
+            except (httpx.HTTPError, ValueError):
+                logger.warning("CAMS model estimate batch could not be fetched")
+                continue
+
+            if isinstance(results, dict) and len(batch) == 1:
+                results = [results]
+            if not isinstance(results, list) or len(results) != len(batch):
+                logger.warning("CAMS response does not match the requested batch")
+                continue
+            fetched_at = datetime.now(timezone.utc)
+            for index, (city, result) in enumerate(zip(batch, results, strict=True)):
+                if not isinstance(result, dict) or result.get("location_id", index) != index:
+                    continue
+                if (record := parse_estimate(result, city, fetched_at)) is not None:
+                    records.append(record)
     store_city_readings(records)
     logger.info("Stored current CAMS estimates for %d of %d cities", len(records), len(cities))
     return len(cities) - len(records)

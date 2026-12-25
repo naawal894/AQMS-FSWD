@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from app import aqi_provider_data, ingest_estimates, ingest_hawanama
-from app.models import AQIReading, City
+from app.models import AQIReading, City, Region
 from test_api_access import api, register_and_login
 
 
@@ -18,18 +18,21 @@ def test_provider_inputs_are_stored_separately_and_recover_after_an_outage(api, 
     monkeypatch.setenv("AQMS_MODEL_ESTIMATES", "true")
     with sessions() as db:
         lahore, rawalpindi, karachi = db.scalars(select(City).order_by(City.id)).all()
+        for city in (lahore, rawalpindi, karachi):
+            db.get(Region, city.region_id).name += " Division"
         lahore.latitude, lahore.longitude = 31.5204, 74.3587
         rawalpindi.latitude, rawalpindi.longitude = 33.5651, 73.0169
         karachi.latitude, karachi.longitude = 24.8607, 67.0011
         db.commit()
 
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-    measured = {"slug": "lahore", "state": "Punjab", "country": "Pakistan", "station_count": 8,
+    measured = {"id": 21, "slug": "lahore", "state": "Punjab", "country": "Pakistan", "station_count": 8,
                 "avg_aqi": 187.2, "avg_pm25": 95.5, "last_update": now.isoformat()}
     hawanama_payload = {"cities": [
         measured,
-        {**measured, "slug": "rawalpindi", "country": "India"},
-        {**measured, "slug": "karachi", "state": "Sindh", "avg_aqi": None},
+        {**measured, "id": 30, "slug": "rawalpindi", "country": "India"},
+        {**measured, "id": 21, "slug": "rawalpindi"},
+        {**measured, "id": 34, "slug": "karachi", "state": "Sindh", "avg_aqi": None},
     ]}
 
     def from_hawanama(request):
@@ -83,3 +86,31 @@ def test_provider_inputs_are_stored_separately_and_recover_after_an_outage(api, 
 
     assert ingest_hawanama.ingest_hawanama(transport=httpx.MockTransport(from_hawanama)) == 2
     assert snapshots()["Lahore"]["display_kind"] == "station"
+
+
+def test_cams_keeps_completed_batches_when_rate_limited(api, monkeypatch):
+    _, engine = api
+    sessions = sessionmaker(engine)
+    for module in (aqi_provider_data, ingest_estimates):
+        monkeypatch.setattr(module, "SessionLocal", sessions)
+    monkeypatch.setenv("AQMS_MODEL_ESTIMATES", "true")
+    monkeypatch.setattr(ingest_estimates, "BATCH_SIZE", 1)
+    with sessions.begin() as db:
+        for city, coordinates in zip(db.scalars(select(City).order_by(City.id)),
+                                     [(31.5204, 74.3587), (33.5651, 73.0169), (24.8607, 67.0011)], strict=True):
+            city.latitude, city.longitude = coordinates
+    calls = []
+
+    def response(request):
+        calls.append(float(request.url.params["latitude"]))
+        if len(calls) == 2:
+            return httpx.Response(429)
+        return httpx.Response(200, json={
+            "latitude": 31.5, "longitude": 74.4, "utc_offset_seconds": 0,
+            "current": {"time": datetime.now(timezone.utc).isoformat(), "us_aqi": 195},
+        })
+
+    assert ingest_estimates.ingest_estimates(transport=httpx.MockTransport(response)) == 2
+    assert calls == [31.5204, 33.5651]
+    with sessions() as db:
+        assert db.scalars(select(AQIReading.city_id)).all() == [1]
