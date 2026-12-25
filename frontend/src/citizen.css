@@ -84,7 +84,7 @@
 .citizen-shell .citizen-menu-button { display: none; }
 .citizen-main { min-width: 0; padding-block: clamp(16px, 3vw, 36px); }
 .citizen-main > * + * { margin-top: var(--layout-gap); }
-.citizen-page-heading, .citizen-section-heading, .citizen-actions {
+.citizen-page-heading, .citizen-section-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -120,16 +120,6 @@
 .city-picker-results li span, .city-picker-results p { font-size: .85rem; color: var(--color-muted); }
 .city-picker-results p { margin: 8px 12px; }
 
-.citizen-observation { padding: 24px; }
-.citizen-observation-body { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 16px; }
-.citizen-observation h2 { font-size: 1.65rem; }
-.citizen-aqi { font-size: clamp(3rem, 6vw, 4rem); font-weight: 750; line-height: 1.1; margin: 8px 0; font-variant-numeric: tabular-nums; }
-.citizen-aqi small { font-size: 1rem; letter-spacing: .03em; color: var(--color-muted); }
-.citizen-severity, .citizen-freshness, .citizen-observation-empty { font-size: 1.06rem; font-weight: 700; }
-.citizen-observation-meta dl { display: grid; gap: 8px; margin: 8px 0; }
-.citizen-observation-meta dt { font-family: var(--font-metadata); color: var(--color-muted); }
-.citizen-observation-meta dd { font-size: .94rem; font-weight: 500; }
-.citizen-actions { justify-content: flex-start; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--color-rule); }
 .citizen-pollutants { gap: 12px 22px; }
 
 .citizen-map-canvas { height: 272px; z-index: 0; border: 1px solid var(--color-rule); }
@@ -253,7 +243,6 @@
 .coverage-city-band { font-size: .75rem; font-weight: 750; color: var(--aqi-accent); }
 .coverage-city-meta { display: grid; gap: 1px; padding-top: 4px; font-size: .67rem; color: var(--color-muted); }
 .coverage-attribution { font-size: .75rem; color: var(--color-muted); }
-.citizen-observation { border-top: 4px solid var(--color-ink); }
 .citizen-section-heading .citizen-range { max-width: 100%; }
 .civic-table th { background: #eaf4f2; }
 .civic-status { padding: 4px 8px; border-radius: 20px; background: #edf5f4; }
@@ -281,8 +270,5 @@
   .citizen-session span { display: none; }
   .citizen-page-heading { align-items: stretch; flex-direction: column; }
   .city-picker { width: 100%; }
-  .citizen-observation-body { grid-template-columns: minmax(0, 1fr); }
-  .citizen-panel, .citizen-observation { padding: 14px; }
-  .citizen-actions { gap: 8px; }
-  .citizen-actions .citizen-button:first-child { flex-basis: 100%; }
+  .citizen-panel { padding: 14px; }
 }

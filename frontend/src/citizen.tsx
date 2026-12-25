@@ -141,49 +141,79 @@ function MonitoringMap({cities, selected, navigate}: {
   </section>;
 }
 
+const scaleMax = 500;
+const scaleTicks = [0, ...aqiBands.map(band => Math.min(band.max, scaleMax))];
+
+function MonitorAqiScale({aqi}: {aqi: number}) {
+  const marker = Math.min(scaleMax, Math.max(0, aqi));
+  return <div className="monitor-scale" aria-hidden="true">
+    <div className="monitor-scale-bar">
+      {aqiBands.map((band, index) => <span key={band.label}
+        style={{backgroundColor: band.color, flexBasis: `${(scaleTicks[index + 1] - scaleTicks[index]) / scaleMax * 100}%`}} />)}
+      <i className="monitor-scale-marker" style={{left: `${marker / scaleMax * 100}%`}} />
+    </div>
+    <div className="monitor-scale-ticks">
+      {scaleTicks.map(value => <span key={value} style={{left: `${value / scaleMax * 100}%`}}>
+        {value}{value === scaleMax ? "+" : ""}
+      </span>)}
+    </div>
+  </div>;
+}
+
 function ObservationPanel({snapshot, region, province, saved, busy, onSave, navigate}: {
   snapshot: Snapshot; region?: string; province?: string; saved?: boolean; busy: boolean;
   onSave: () => void; navigate: CitizenNavigate;
 }) {
   const {city} = snapshot;
-  const observation = displayedReading(snapshot);
-  const estimate = snapshot.display_kind === "estimate";
-  const severity = observation ? aqiBand(observation.aqi) : undefined;
+  const reading = displayedReading(snapshot);
+  const estimate = reading?.source === "OPEN_METEO_CAMS";
+  const severity = reading ? aqiBand(reading.aqi) : undefined;
+  const geography = [region, province].filter(value => value && value !== city.name).join(" · ");
+  const sourceHref = reading?.source === "WAQI"
+    ? reading.station_id ? `https://aqicn.org/station/@${encodeURIComponent(reading.station_id)}/` : "https://aqicn.org/api/"
+    : estimate ? "https://open-meteo.com/en/docs/air-quality-api" : "https://hawanama-dashboard.web.app/about/";
+
   return <section className="monitor-report" aria-labelledby="city-observation-title">
     <div className="monitor-report-content">
-      <div className="citizen-observation-body">
+      <div className="monitor-city-identity">
         <div>
-          {region && region !== city.name && <p className="citizen-note">{region}</p>}
           <h2 id="city-observation-title">{city.name}</h2>
-          {observation && <><p className="citizen-aqi">{Math.round(observation.aqi)} <small>US AQI</small></p>
-            {severity && <p className="citizen-severity" style={{color: severity.color}}>{severity.label}</p>}</>}
-          {!observation && <p className="citizen-observation-empty">{freshnessLabel(snapshot)}</p>}
+          {geography && <p>{geography}</p>}
         </div>
-        <div className="citizen-observation-meta">
-          {observation && <>
-            <p className="citizen-freshness">{freshnessLabel(snapshot)}</p>
-            <dl>
-              <div><dt>{estimate ? "Model valid time" : "Observed"}</dt><dd>{timestamp(observation.recorded_at)}</dd></div>
-              <div><dt>Source</dt><dd>{observation.source === "WAQI"
-                ? <a href={observation.station_id ? `https://aqicn.org/station/@${encodeURIComponent(observation.station_id)}/` : "https://aqicn.org/api/"}>World Air Quality Index</a>
-                : estimate ? <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo / Copernicus CAMS</a>
-                  : <a href="https://hawanama-dashboard.web.app/about/">Pakistan Air Quality Initiative · Hawanama</a>}</dd></div>
-              {observation.fetched_at && <div><dt>Fetched by AQMS</dt><dd>{timestamp(observation.fetched_at)}</dd></div>}
-            </dl>
-          </>}
-          {estimate && <p className="citizen-note">Area estimate for this city. The CAMS global grid is approximately 45 km.</p>}
-          {estimate && snapshot.observation && <p className="citizen-note">
-            Last measured AQI {Math.round(snapshot.observation.aqi)} · {sourceLabel(snapshot.observation.source)} · {timestamp(snapshot.observation.recorded_at)}
-          </p>}
-        </div>
-      </div>
-      <div className="citizen-actions">
-        <a className="citizen-button" href={href("/alerts", city.id)}
-          onClick={event => navigateLink(event, () => navigate("/alerts", city.id))}>Set an alert</a>
-        {saved !== undefined && <button className="secondary" disabled={busy} onClick={onSave}>
+        {saved !== undefined && <button type="button" className="secondary" disabled={busy} onClick={onSave}>
           {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
         </button>}
-        <a className="citizen-button citizen-secondary" href={href("/reports", city.id)}
+      </div>
+      {reading ? <>
+        <p className="monitor-aqi"><strong>{reading.aqi}</strong> <span>US AQI</span></p>
+        {severity && <p className="monitor-category">
+          <span aria-hidden="true" style={{color: severity.color}} />{severity.label}
+        </p>}
+        <MonitorAqiScale aqi={reading.aqi} />
+        <p className="monitor-provenance">
+          <strong>{freshnessLabel(snapshot)}</strong> · <a href={sourceHref}>{sourceLabel(reading.source)}</a>
+        </p>
+        <p className="monitor-time">{estimate ? "Model valid time" : "Observed"} <time dateTime={reading.recorded_at}>
+          {timestamp(reading.recorded_at)}
+        </time></p>
+        {estimate && <p className="monitor-time">CAMS area estimate from an approximately 45 km model grid.</p>}
+        {estimate && snapshot.observation && <p className="monitor-time">
+          Last measured AQI {snapshot.observation.aqi} · {sourceLabel(snapshot.observation.source)} ·{" "}
+          <time dateTime={snapshot.observation.recorded_at}>{timestamp(snapshot.observation.recorded_at)}</time>
+        </p>}
+        {reading.fetched_at && <details className="monitor-source-detail">
+          <summary>Fetch time</summary>
+          <p><time dateTime={reading.fetched_at}>{timestamp(reading.fetched_at)}</time></p>
+        </details>}
+      </> : <p className="monitor-empty-reading">No reading available for this city.</p>}
+      <div className="monitor-actions">
+        {city.latitude !== null && city.longitude !== null && <a href={href("/map", city.id)}
+          onClick={event => navigateLink(event, () => navigate("/map", city.id))}>View on map</a>}
+        <a href={href("/compare", city.id)}
+          onClick={event => navigateLink(event, () => navigate("/compare", city.id))}>Compare</a>
+        <a href={href("/alerts", city.id)}
+          onClick={event => navigateLink(event, () => navigate("/alerts", city.id))}>Set an alert</a>
+        <a href={href("/reports", city.id)}
           onClick={event => navigateLink(event, () => navigate("/reports", city.id))}>Report an incident</a>
       </div>
     </div>
