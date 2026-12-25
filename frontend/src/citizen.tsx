@@ -3,10 +3,12 @@ import type { MouseEvent, ReactNode } from "react";
 import { ApiError, epoch, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import { CityArtwork } from "./city-artwork";
 import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
 import { CityCards } from "./coverage";
 import "./citizen.css";
+import "./monitor.css";
 
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
 const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));
@@ -139,50 +141,53 @@ function MonitoringMap({cities, selected, navigate}: {
   </section>;
 }
 
-function ObservationPanel({snapshot, region, saved, busy, onSave, navigate}: {
-  snapshot: Snapshot; region?: string; saved?: boolean; busy: boolean;
+function ObservationPanel({snapshot, region, province, saved, busy, onSave, navigate}: {
+  snapshot: Snapshot; region?: string; province?: string; saved?: boolean; busy: boolean;
   onSave: () => void; navigate: CitizenNavigate;
 }) {
   const {city} = snapshot;
   const observation = displayedReading(snapshot);
   const estimate = snapshot.display_kind === "estimate";
   const severity = observation ? aqiBand(observation.aqi) : undefined;
-  return <section className="citizen-panel citizen-observation" aria-labelledby="city-observation-title">
-    <div className="citizen-observation-body">
-      <div>
-        {region && region !== city.name && <p className="citizen-note">{region}</p>}
-        <h2 id="city-observation-title">{city.name}</h2>
-        {observation && <><p className="citizen-aqi">{Math.round(observation.aqi)} <small>US AQI</small></p>
-          {severity && <p className="citizen-severity" style={{color: severity.color}}>{severity.label}</p>}</>}
-        {!observation && <p className="citizen-observation-empty">{freshnessLabel(snapshot)}</p>}
+  return <section className="monitor-report" aria-labelledby="city-observation-title">
+    <div className="monitor-report-content">
+      <div className="citizen-observation-body">
+        <div>
+          {region && region !== city.name && <p className="citizen-note">{region}</p>}
+          <h2 id="city-observation-title">{city.name}</h2>
+          {observation && <><p className="citizen-aqi">{Math.round(observation.aqi)} <small>US AQI</small></p>
+            {severity && <p className="citizen-severity" style={{color: severity.color}}>{severity.label}</p>}</>}
+          {!observation && <p className="citizen-observation-empty">{freshnessLabel(snapshot)}</p>}
+        </div>
+        <div className="citizen-observation-meta">
+          {observation && <>
+            <p className="citizen-freshness">{freshnessLabel(snapshot)}</p>
+            <dl>
+              <div><dt>{estimate ? "Model valid time" : "Observed"}</dt><dd>{timestamp(observation.recorded_at)}</dd></div>
+              <div><dt>Source</dt><dd>{observation.source === "WAQI"
+                ? <a href={observation.station_id ? `https://aqicn.org/station/@${encodeURIComponent(observation.station_id)}/` : "https://aqicn.org/api/"}>World Air Quality Index</a>
+                : estimate ? <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo / Copernicus CAMS</a>
+                  : <a href="https://hawanama-dashboard.web.app/about/">Pakistan Air Quality Initiative · Hawanama</a>}</dd></div>
+              {observation.fetched_at && <div><dt>Fetched by AQMS</dt><dd>{timestamp(observation.fetched_at)}</dd></div>}
+            </dl>
+          </>}
+          {estimate && <p className="citizen-note">Area estimate for this city. The CAMS global grid is approximately 45 km.</p>}
+          {estimate && snapshot.observation && <p className="citizen-note">
+            Last measured AQI {Math.round(snapshot.observation.aqi)} · {sourceLabel(snapshot.observation.source)} · {timestamp(snapshot.observation.recorded_at)}
+          </p>}
+        </div>
       </div>
-      <div className="citizen-observation-meta">
-        {observation && <>
-          <p className="citizen-freshness">{freshnessLabel(snapshot)}</p>
-          <dl>
-            <div><dt>{estimate ? "Model valid time" : "Observed"}</dt><dd>{timestamp(observation.recorded_at)}</dd></div>
-            <div><dt>Source</dt><dd>{observation.source === "WAQI"
-              ? <a href={observation.station_id ? `https://aqicn.org/station/@${encodeURIComponent(observation.station_id)}/` : "https://aqicn.org/api/"}>World Air Quality Index</a>
-              : estimate ? <a href="https://open-meteo.com/en/docs/air-quality-api">Open-Meteo / Copernicus CAMS</a>
-                : <a href="https://hawanama-dashboard.web.app/about/">Pakistan Air Quality Initiative · Hawanama</a>}</dd></div>
-            {observation.fetched_at && <div><dt>Fetched by AQMS</dt><dd>{timestamp(observation.fetched_at)}</dd></div>}
-          </dl>
-        </>}
-        {estimate && <p className="citizen-note">Area estimate for this city. The CAMS global grid is approximately 45 km.</p>}
-        {estimate && snapshot.observation && <p className="citizen-note">
-          Last measured AQI {Math.round(snapshot.observation.aqi)} · {sourceLabel(snapshot.observation.source)} · {timestamp(snapshot.observation.recorded_at)}
-        </p>}
+      <div className="citizen-actions">
+        <a className="citizen-button" href={href("/alerts", city.id)}
+          onClick={event => navigateLink(event, () => navigate("/alerts", city.id))}>Set an alert</a>
+        {saved !== undefined && <button className="secondary" disabled={busy} onClick={onSave}>
+          {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
+        </button>}
+        <a className="citizen-button citizen-secondary" href={href("/reports", city.id)}
+          onClick={event => navigateLink(event, () => navigate("/reports", city.id))}>Report an incident</a>
       </div>
     </div>
-    <div className="citizen-actions">
-      <a className="citizen-button" href={href("/alerts", city.id)}
-        onClick={event => navigateLink(event, () => navigate("/alerts", city.id))}>Set an alert</a>
-      {saved !== undefined && <button className="secondary" disabled={busy} onClick={onSave}>
-        {busy ? "Saving…" : saved ? "Remove saved city" : "Save city"}
-      </button>}
-      <a className="citizen-button citizen-secondary" href={href("/reports", city.id)}
-        onClick={event => navigateLink(event, () => navigate("/reports", city.id))}>Report an incident</a>
-    </div>
+    <CityArtwork city={city} region={region} province={province} />
   </section>;
 }
 
@@ -241,6 +246,8 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   const provinces = useResource<Province[]>(api, "/provinces", revision);
   const favorites = useResource<City[]>(api, "/favorites", savedRevision);
   const selected = catalogue.data?.find(item => item.city.id === location.city);
+  const selectedRegion = regions.data?.find(region => region.id === selected?.city.region_id);
+  const selectedProvince = provinces.data?.find(province => province.id === selectedRegion?.province_id);
   const cityOptions = useMemo(() => catalogue.data?.map(item => item.city) ?? [], [catalogue.data]);
   const saved = selected && favorites.data ? favorites.data.some(city => city.id === selected.city.id) : undefined;
 
@@ -365,7 +372,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
             <button className="secondary" onClick={() => setSavedRevision(value => value + 1)}>Try again</button></p>}
         {location.allowed && location.path === "/monitor" && catalogue.data && catalogue.data.length > 0 && <>
           {selected ? <div ref={cityDetail} tabIndex={-1} className="monitor-city-detail">
-            <ObservationPanel snapshot={selected} region={regions.data?.find(region => region.id === selected.city.region_id)?.name}
+            <ObservationPanel snapshot={selected} region={selectedRegion?.name} province={selectedProvince?.name}
               saved={saved} busy={busy} navigate={navigate} onSave={() => void toggleFavorite(selected.city)} />
             <div className="citizen-primary-grid">
               <Suspense fallback={<p role="status">Loading history.</p>}><CityHistory city={selected.city} api={api} revision={revision}

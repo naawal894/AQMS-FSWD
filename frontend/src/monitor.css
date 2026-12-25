@@ -1,0 +1,56 @@
+.monitor-report {
+  display: grid;
+  grid-template-columns: minmax(0, 41fr) minmax(0, 59fr);
+  overflow: hidden;
+  border: 1px solid var(--color-rule);
+  border-radius: 12px;
+  background: var(--color-surface);
+}
+
+.monitor-report-content { min-width: 0; padding: clamp(18px, 3vw, 44px); }
+.monitor-report-content .citizen-observation-body { grid-template-columns: minmax(0, 1fr); }
+
+.monitor-artwork {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  min-width: 0;
+  min-height: 300px;
+  align-items: end;
+  justify-items: end;
+  margin: 0;
+  padding: 16px;
+  background: #ffe6b9;
+}
+
+.monitor-artwork svg, .monitor-artwork img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.monitor-artwork img {
+  object-fit: cover;
+  object-position: center 45%;
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+.monitor-artwork img.is-loaded { opacity: 1; }
+
+.monitor-artwork figcaption {
+  position: relative;
+  padding: 5px 8px;
+  color: var(--color-paper);
+  background: var(--color-ink);
+  font: .72rem/1.3 var(--font-metadata);
+}
+
+@media (max-width: 720px) {
+  .monitor-report { grid-template-columns: minmax(0, 1fr); }
+  .monitor-artwork { grid-row: 1; min-height: clamp(155px, 34vw, 245px); padding: 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .monitor-artwork img { transition: none; }
+}
