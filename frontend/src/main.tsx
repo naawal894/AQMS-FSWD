@@ -7,6 +7,7 @@ import { CitizenDashboard } from "./citizen";
 import type { CitizenNavigate } from "./citizen";
 import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
 import type { IncidentRecord } from "./staff";
+import { AuthLayout } from "./auth-layout";
 import { BrandMark } from "./brand";
 import "./style.css";
 import "./citizen.css";
@@ -198,11 +199,8 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
   if (mode === "forgot-password") return <PasswordRecovery onBack={() => switchMode("sign-in")}
     onReset={address => { setEmail(address); switchMode("sign-in", "Password updated. Sign in with your new password."); }} />;
 
-  return <div className="citizen-shell civic-auth-shell">
-    <main className="civic-auth-card">
-      <div className="citizen-brand"><BrandMark />AQMS</div>
-      <p className="citizen-note" style={{marginTop: 2}}>Air Quality & Smog Monitoring System · Pakistan</p>
-      <h1>{mode === "create-account" ? "Create citizen account" : "Sign in"}</h1>
+  return <AuthLayout title={mode === "create-account" ? "Create citizen account" : "Sign in"}
+    description={mode === "sign-in" ? "View local air quality, trends and alerts." : undefined}>
       {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
       {error && <p className="civic-alert-error" role="alert">{error}</p>}
       <form onSubmit={e => void submit(e)}>
@@ -230,12 +228,12 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
               {showPassword ? "Hide" : "Show"}
             </button>
           </div>
-          {mode === "sign-in" && <p><a href="/forgot-password"
+          {mode === "sign-in" && <p className="auth-forgot"><a href="/forgot-password"
             onClick={event => navClick(event, () => switchMode("forgot-password"))}>Forgot password?</a></p>}
         </div>
-        <button disabled={busy}>{busy ? "Working…" : mode === "create-account" ? "Create account" : "Sign in"}</button>
+        <button className="auth-submit" disabled={busy}>{busy ? "Working…" : mode === "create-account" ? "Create account" : "Sign in"}</button>
       </form>
-      <p style={{marginTop: 16}}>
+      <p className="auth-switch">
         {mode === "create-account" ? <>
           Already have an account?{" "}
           <a href="/sign-in" onClick={e => navClick(e, () => switchMode("sign-in"))}>Sign in</a>
@@ -244,8 +242,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
           <a href="/create-account" onClick={e => navClick(e, () => switchMode("create-account"))}>Create account</a>
         </>}
       </p>
-    </main>
-  </div>;
+  </AuthLayout>;
 }
 
 function ProfilePage({token, profile, regions, provinces, onUpdate}: {
