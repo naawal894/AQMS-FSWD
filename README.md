@@ -9,6 +9,7 @@ Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastA
 - [Operations dashboard, Redis, encrypted backups and optional replica setup](docs/operations.md)
 - [Lazy loading and delivery measurements](docs/lazy-loading-report.md)
 - [Reproducible stress test and recovery results](docs/stress-report.md)
+- [AQMS Final Academic Report (DOCX)](docs/report/AQMS%20Final%20Academic%20Report.docx)
 
 The root development command works without Redis. Docker Compose starts a private Redis service for shared history caching, account budgets and worker telemetry. To see those features, use the Compose instructions and open **Operations** as a Super Admin.
 
@@ -59,15 +60,29 @@ AQMS is a Full Stack Web Development semester project designed to support air qu
 
 **Scope:** Full-Stack Semester Project (Backend, Database, ML Forecasting, 4-Role React Frontend, DevOps/CI/CD, Operations & Jira Tracking)
 
-## Team & Actual Distribution of Labour
+## Team & Contributions
 
-Verified against the `main` branch commit history (**148 commits**, 2026-11-27 to 2026-12-27) and `git blame` line ownership at `HEAD` (**164 tracked files**, **18,138 non-binary lines** excluding `frontend/package-lock.json`; **19,791** including lockfile):
+### Warda Aslam (242441)
+- Designed the PostgreSQL/SQLAlchemy database foundation (`app/database.py`, `app/models.py`), initial geography seeding (`app/seed.py`), and user/favorites/AQI CRUD operations (`app/crud.py`).
+- Built the historical AQI CSV importer (`app/data_import.py`), history/map/comparison queries (`app/aqi_queries.py`), and role-based geographic scope filtering (`app/geography_scope.py`).
+- Implemented WAQI observation storage (`app/waqi_storage.py`), stale-flagged cached fallback (`app/cache_fallback.py`), and the WAQI response handler (`app/aqi_response_handler.py`).
+- Developed Ridge Regression AQI forecasting (`app/forecasting.py`), forecast persistence (`app/forecast_storage.py`), plotting utilities (`app/plotting.py`), and historical Lahore evaluation (`app/real_aqi_evaluation.py`).
+- Added the initial PostgreSQL/ML test suite, GitHub Actions workflows, database design review (`docs/database-design-review.md`), and forecast response contract (`docs/forecast-response-contract.md`).
 
-| Team Member | Commits (`main`) | Surviving Lines (`HEAD`, excl. lockfile) | Surviving Lines (incl. lockfile) | Category Ownership & Verified Deliverables |
-| :--- | :---: | :---: | :---: | :--- |
-| **Nawal Fateh (242211)** | **94** (63.5%) *(93 + PR #1 merge)* | **14,976** (82.6%) across 131 files | 16,629 (84.0%) | **100% Frontend** (`7,150`), **68.4% Backend & Migrations** (`3,639`), **65.2% Tests & Scripts** (`2,061`), **88.2% DevOps/CI/Infra** (`886`), **83.4% Docs** (`1,142`), **73.1% Config** (`98`). Unified the backend on Warda's schema (`#055`), authored 12 Alembic migrations, built all production FastAPI routers/auth/RBAC/email/OTP/input validation, React/TS 4-role portals, UI redesign, 109-city catalogue reconciliation (102 verified cities), shaded-relief terrain map & Pakistan Admin-1/disputed boundaries, pure TypeScript analytics & multi-city comparison, multi-source WAQI/Hawanama/CAMS backfill & Ridge worker pipeline, Docker/Compose/Nginx/Redis/telemetry/scaling/backups/stress tests, 7 GitHub Actions workflows, and refactored/extended 21 of Warda's 33 files (retaining all 33). |
-| **Warda Aslam (242441)** | **51** (34.5%) | **3,161** (17.4%) across 32 files | 3,161 (16.0%) | **31.5% Backend** (`1,677`), **34.8% Tests** (`1,102`), **11.8% DevOps/CI** (`119`), **16.6% Docs** (`227`), **26.9% Config** (`36`). All **33/33** end-state files retained in `HEAD` (**12 unchanged**, **21 refactored/extended** by Nawal). Built core PostgreSQL/SQLAlchemy schema foundation (`app/database.py`, `app/models.py`, `app/seed.py`, `app/crud.py`), historical CSV importer, AQI history/map/comparison queries, role-based geography scope, WAQI storage & cached fallback/response handler, Ridge Regression forecasting/plotting & Lahore scikit-learn evaluation, initial 43 PostgreSQL tests & 3 CI workflows, and Deliverable 2 / forecast contract docs. |
-| **Samra Kalwar (241942)** | **3** (2.0%) *(2026-11-29)* | **1** (0.006%) (`app/main.py:12`) | 1 (0.005%) | Uploaded a standalone FastAPI `app/api/v1/` prototype (`#052`, 64 files including 29 `__pycache__/*.pyc` binaries) and 2 `README.md` edits (`#053`–`#054`). Because its separate `app/models/entities.py` and `app/db/` layout conflicted with Warda's flat schema, it was replaced in `#055` (`492a9a7`) when Nawal built the integrated FastAPI backend on Warda's schema. |
+### Samra Kalwar (241942)
+- Built the initial FastAPI `app/api/v1/` backend prototype covering auth, AQI, alerts, cities, dashboard, favorites, feedback, forecast, incidents, requisitions, and users.
+- Provided initial Pydantic schemas, security/config helpers, service prototypes (`forecast_service.py`, `waqi_service.py`), seed data, and API sync test script.
+- Documented the initial API contracts in `README.md`.
+
+### Nawal Fateh (242211)
+- **Backend refactoring, unification & migrations:** Consolidated the backend onto the shared PostgreSQL/SQLAlchemy schema (replacing the parallel `app/api/v1/` prototype and removing committed `__pycache__` binaries), refactored and extended existing database, seeding, geography-scope, and ingestion modules, and authored 12 versioned Alembic migrations (`0001_main_schema` through `0012_code_attempts`).
+- **Authenticated FastAPI services, RBAC & security:** Built the production FastAPI routers (`app/main.py`, `app/api_auth.py`, `app/api_monitoring.py`, `app/api_alerts.py`, `app/api_workflows.py`), HS256 JWT authentication, role-scoped workflows (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), administrator/station bootstrap (`app/provision.py`, `app/seed_admin.py`), 4-role local QA seeding (`app/seed_local_accounts.py`), strict input validation omitting submitted values from errors (`app/input_validation.py`), verified email password recovery with session revocation, atomic 6-digit OTP verification codes with attempt limits and cooldowns, and branded transactional HTML/text email delivery (`app/mail.py`, `app/email_message.py`, `app/email_assets/`).
+- **React / TypeScript frontend & UI redesign:** Built the entire Vite/React/TypeScript frontend (`frontend/src/main.tsx`, `api.ts`, `citizen.tsx`, `staff.tsx`), established shared AQMS design tokens, typography, horizon brand mark, and responsive navigation (`style.css`, `citizen.css`, `brand.tsx`, `portal-header.tsx`), redesigned illustrated sign-in, registration, and recovery flows (`auth-layout.tsx`, `auth.css`), added client-side form validation, OTP paste/manual fallback, keyboard navigation & ARIA accessibility fixes, and isolated requisition decision drafts with fresh confirmation.
+- **102-city Pakistan catalogue & citizen monitor:** Reconciled 109 Pakistan provider entries into 102 verified cities preserving existing IDs and aliases (`app/city_catalogue.csv`, `app/city_catalogue.py`, `docs/city-catalogue.md`), built the searchable all-cities directory (`city-directory.tsx`), and upgraded the citizen monitor with selected-city reports, responsive WebP city prints with deterministic fallback artwork (`city-artwork.tsx`), source freshness indicators, and telemetry cards.
+- **Interactive terrain map & geography:** Integrated the Esri World Shaded Relief basemap with `VITE_TILE_URL=off` offline fallback, bundled public-domain `PAK-ADM1` and northern disputed boundary GeoJSON (`pakistan-admin1.json`, `pakistan-boundary.ts`, `docs/map-geography.md`), stabilized Leaflet lifecycle with numeric AQI markers, reduced-motion `flyTo`, zoom-based marker clustering and collision indexing (`analytics/map-groups.ts`), scoped filters, responsive `CityDetailDrawer` with 24-hour sparkline, and role-safe staff map views.
+- **Analytics & multi-source forecasting pipeline:** Built the pure TypeScript statistics engine (`frontend/src/analytics/statistics.ts`) powering 30-day (`720h`) gap-preserving history charts, source-honest pollutant cards, compact AQI gauges, intersecting-bucket multi-city comparison, and persistence-benchmarked forecast overlays with statistical anomaly notes; integrated live WAQI, PAQI Hawanama, and Open-Meteo CAMS history backfill and gap repair (`app/ingest_waqi.py`, `app/ingest_hawanama.py`, `app/ingest_estimates.py`, `app/forecast_job.py`, `app/worker.py`) with automatic forecast refresh and scoped pipeline health reporting.
+- **Performance, Redis caching, operations & scaling:** Implemented on-demand lazy loading for role portals, maps, charts, and operations with retry handling and `VITE_ASSET_ORIGIN` CDN support (`portal-routes.tsx`), Redis authorized history caching with bounded outage fallback (`app/operations.py`), worker and API latency telemetry, the Super Admin Operations dashboard (`operations.tsx`), Nginx gzip compression/load balancing/rate-limit retry headers (`frontend/nginx.conf`), opt-in API replica scaling (`compose.ops.yaml`), static edge caching (`infra/edge.conf`), and encrypted PostgreSQL backup and restore drills (`infra/backup.sh`).
+- **Docker, CI/CD, testing & documentation:** Containerized the full stack (`Dockerfile`, `frontend/Dockerfile`, `compose.yaml`, `scripts/dev.py`), configured 7 GitHub Actions workflows (SQLite/PostgreSQL backend tests, frontend CI, Trivy security scanning, Docker Compose integration with Playwright browser smoke in `scripts/browser-smoke.cjs`, OCI image publishing, and Oracle VM deployment), expanded the backend pytest suite, Node.js test suites (`test_analytics_statistics.mjs`, `test_map_groups.mjs`, `test_input_validation.mjs`), and isolated replica stress harness (`scripts/stress_test.py`), and authored the deployment, QA, operations, lazy-loading, stress, and audit docs.
 
 ## Technology Stack
 
@@ -96,7 +111,7 @@ AQMS-FSWD/
 |-- tests/                      # 19 pytest modules (unit, RBAC, mail/OTP, catalogue, map, workers, PostgreSQL integration)
 |-- scripts/                    # dev.py, browser-smoke.cjs, stress_test.py, 3 node --test suites
 |-- infra/                      # backup.sh (encrypted pg backups & restore drills), edge.conf (static edge cache)
-|-- docs/                       # 11 technical, audit, catalogue, deployment, lazy-loading, ops, and stress reports
+|-- docs/                       # 11 technical/audit/ops reports + report/AQMS Final Academic Report.docx
 |-- .github/workflows/          # 7 CI/CD workflows (backend, frontend, security, integration, deploy, real-data, ML eval)
 |-- Dockerfile, compose.yaml, compose.ops.yaml, package.json
 |-- .env.example, .gitignore, requirements.txt, requirements-analysis.txt, README.md
@@ -574,11 +589,7 @@ Automated testing covers backend unit/RBAC/worker/migration/PostgreSQL tests (Py
 
 ## Collaboration and Jira
 
-Project tasks and actual labour distribution are tracked on the **`AQMS KANBAN BOARD` (`KAN`)** at `students-team-h1mt644t.atlassian.net` (**40/40 workitems Done**: 6 Epics + 34 Tasks):
-
-- **Nawal Fateh (242211):** 28 Done (`KAN-13`–`KAN-40`) — 4 Epics + 24 Tasks
-- **Warda Aslam (242441):** 9 Done (`KAN-1`–`KAN-9`) — 1 Epic + 8 Tasks
-- **Samra Kalwar (241942):** 3 Done (`KAN-10`–`KAN-12`) — 1 Epic + 2 Tasks
+Project tasks and deliverables are tracked on the **`AQMS KANBAN BOARD` (`KAN`)** at `students-team-h1mt644t.atlassian.net`, with **40/40 workitems Done** (6 Epics and 34 Tasks) organized across database/ML, initial API prototype, backend unification, frontend, maps/analytics, and DevOps/delivery workstreams.
 
 ## Project Repositories
 
@@ -589,4 +600,4 @@ Project tasks and actual labour distribution are tracked on the **`AQMS KANBAN B
 
 AQMS is a complete, full-stack Pakistan Air Quality and Smog Monitoring System with **15 PostgreSQL tables**, **12 Alembic migrations**, **102 verified cities**, **4 role-scoped React/TypeScript portals**, live **WAQI / Hawanama / CAMS** ingestion with cached fallback, per-city **Ridge Regression** forecasting, **Redis** caching and operational telemetry, **Docker Compose** deployment with optional replica scaling and encrypted backup restore drills, and **7 GitHub Actions CI/CD workflows**.
 
-Verified test results cover **115/115 backend pytest tests** (with PostgreSQL-specific modules executed in dedicated CI), **18/18 Node.js analytics/map/validation tests**, **1,200/1,200 stress-test HTTP reads**, and **40/40 completed Jira tickets** reflecting the verified team distribution of labour.
+Verified test results cover **115/115 backend pytest tests** (with PostgreSQL-specific modules executed in dedicated CI), **18/18 Node.js analytics/map/validation tests**, **1,200/1,200 stress-test HTTP reads**, and **40/40 completed Jira tickets** tracking all completed project deliverables.
