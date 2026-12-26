@@ -26,7 +26,7 @@ export function useMonitoringRefresh(active: boolean) {
 export function useResource<T>(api: RequestApi, path: string | null, revision = 0) {
   type Result = {api: RequestApi; path: string; revision: number; data?: T; updated?: number; error?: boolean};
   const [result, setResult] = useState<Result>();
-  const keep = path === "/cities" || path === "/regions" || path === "/provinces";
+  const keep = path === "/admin/operations" || path === "/cities" || path === "/regions" || path === "/provinces";
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();

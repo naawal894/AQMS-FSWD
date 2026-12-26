@@ -11,6 +11,7 @@ import { CityDirectory } from "./city-directory";
 import { PortalHeader } from "./portal-header";
 import { CityCards } from "./coverage";
 
+const Operations = lazy(() => import("./operations"));
 const CityHistory = lazy(() => import("./citizen-trends").then(module => ({default: module.CityHistory})));
 const CityForecast = lazy(() => import("./citizen-trends").then(module => ({default: module.CityForecast})));
 const CityComparison = lazy(() => import("./citizen-trends").then(module => ({default: module.CityComparison})));
@@ -76,6 +77,7 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   super_admin: [
     ["/admin/requisitions", "Review requisitions"],
     ["/admin", "National overview"],
+    ["/admin/operations", "Operations"],
     ["/catalogue", "All cities"],
     ["/map", "Map"],
     ["/compare", "Compare"],
@@ -1358,6 +1360,9 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
             {(pathname === "/province/incidents" || pathname === "/admin/incidents") && (
               <IncidentSummaryTable api={api} regions={regionList} scopeLabel={scopeBadge} revision={revision} />
             )}
+            {pathname === "/admin/operations" && <Suspense fallback={<p role="status">Opening operations…</p>}>
+              <Operations api={api} revision={revision} />
+            </Suspense>}
             {pathname === "/admin/accounts" && (
               <SuperAdminAccounts api={api} regions={regionList} provinces={provinceList} revision={revision} />
             )}

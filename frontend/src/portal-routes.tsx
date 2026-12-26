@@ -25,7 +25,7 @@ export function isRouteAllowedForRole(role: string, pathname: string): boolean {
     return ["/province", "/province/incidents", "/province/requisitions"].includes(pathname);
   }
   if (role === "super_admin") {
-    return ["/admin", "/admin/requisitions", "/admin/incidents", "/admin/accounts", "/admin/feedback"].includes(pathname);
+    return ["/admin", "/admin/operations", "/admin/requisitions", "/admin/incidents", "/admin/accounts", "/admin/feedback"].includes(pathname);
   }
   return false;
 }
