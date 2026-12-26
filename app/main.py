@@ -4,6 +4,8 @@ from os import getenv
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from fastapi import FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -20,6 +22,16 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="AQMS", lifespan=lifespan)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request, exc):
+    # Never return submitted passwords, codes, or complete request bodies.
+    errors = [{"loc": err["loc"], "type": err["type"], "msg": err["msg"]}
+              for err in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
+
+
 origins = [part.strip() for part in getenv("AQMS_CORS_ORIGINS", "").split(",") if part.strip()]
 if "*" in origins:
     raise RuntimeError("Configure explicit frontend origins")

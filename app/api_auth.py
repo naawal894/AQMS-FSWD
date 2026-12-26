@@ -11,12 +11,13 @@ from pwdlib import PasswordHash
 from pwdlib.exceptions import UnknownHashError
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pwdlib.hashers.bcrypt import BcryptHasher
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
+from app.input_validation import Address, Code, Name, NewPassword
 from app.mail import deliver, is_configured
 from app.models import User
 
@@ -38,13 +39,14 @@ def signing_key() -> str:
 
 class Registration(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-    email: EmailStr = Field(max_length=200)
-    password: str = Field(min_length=12, max_length=128)
+    name: Name
+    email: Address
+    password: NewPassword
 
 
 class Credentials(BaseModel):
-    email: EmailStr = Field(max_length=200)
+    model_config = ConfigDict(extra="forbid")
+    email: Address
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -66,7 +68,7 @@ class Profile(BaseModel):
 
 class ProfileUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=100)
+    name: Name
 
 
 def unauthorized() -> HTTPException:
@@ -171,9 +173,11 @@ def login(data: Credentials, db: Database):
 
 @router.post("/token", response_model=SessionToken)
 def login_form(form: Annotated[OAuth2PasswordRequestForm, Depends()], db: Database):
-    if len(form.username) > 200 or len(form.password) > 128:
-        raise unauthorized()
-    return authenticate(db, form.username, form.password)
+    try:
+        data = Credentials(email=form.username, password=form.password)
+    except ValidationError:
+        raise unauthorized() from None
+    return authenticate(db, data.email, data.password)
 
 
 @router.get("/me", response_model=Profile)
@@ -191,17 +195,17 @@ def update_profile(data: ProfileUpdate, user: CurrentUser, db: Database):
 
 class EmailChallenge(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=32, max_length=32)
+    code: Code
 
 
 class PasswordResetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: EmailStr = Field(max_length=200)
+    email: Address
 
 
 class PasswordResetConfirmation(PasswordResetRequest):
-    code: str = Field(pattern=r"^[A-Za-z0-9_-]{32}$")
-    password: str = Field(min_length=12, max_length=128)
+    code: Code
+    password: NewPassword
 
 
 def send_password_reset(email: str) -> None:

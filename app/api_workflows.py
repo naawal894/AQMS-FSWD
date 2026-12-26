@@ -3,9 +3,10 @@ from os import getenv
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, field_validator, ConfigDict, Field, StringConstraints
 from sqlalchemy import func, select, update
 
+from app.input_validation import BodyId, RecordId, meaningful_text
 from app.api_auth import CurrentUser, Database, Profile, require_role
 from app.api_monitoring import city_scope, scoped_city
 from app.geography_scope import region_scope
@@ -13,21 +14,28 @@ from app.models import AQIReading, Advisory, AuditEvent, City, Feedback, Inciden
 
 router = APIRouter(tags=["Workflows"])
 PageSize = Annotated[int, Query(ge=1, le=100)]
-BeforeID = Annotated[int | None, Query(gt=0, description="Return items with IDs below this cursor.")]
+BeforeID = Annotated[int | None, Query(gt=0, le=2_147_483_647, description="Return items with IDs below this cursor.")]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 IncidentStatus = Literal["pending", "investigating", "resolved"]
 RequisitionStatus = Literal["pending", "approved", "denied"]
 
 
-class IncidentCreate(BaseModel):
+class IncidentFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    city_id: int
+    city_id: BodyId
     description: Text
-    latitude: float = Field(ge=-90, le=90)
-    longitude: float = Field(ge=-180, le=180)
+    latitude: float = Field(strict=True, ge=-90, le=90)
+    longitude: float = Field(strict=True, ge=-180, le=180)
 
 
-class IncidentView(IncidentCreate):
+class IncidentCreate(IncidentFields):
+    @field_validator("description")
+    @classmethod
+    def validate_text(cls, value):
+        return meaningful_text(value.strip())
+
+
+class IncidentView(IncidentFields):
     model_config = ConfigDict(from_attributes=True)
     latitude: float | None
     longitude: float | None
@@ -95,7 +103,7 @@ def incident_summary(db: Database, user: CurrentUser):
 
 
 @router.get("/incidents/{incident_id}", response_model=IncidentView)
-def get_incident(incident_id: int, db: Database, user: CurrentUser):
+def get_incident(incident_id: RecordId, db: Database, user: CurrentUser):
     incident = db.scalar(incident_query(user).where(IncidentReport.id == incident_id))
     if incident is None:
         raise HTTPException(404, "Incident not found")
@@ -103,7 +111,7 @@ def get_incident(incident_id: int, db: Database, user: CurrentUser):
 
 
 @router.patch("/incidents/{incident_id}/status", response_model=IncidentView)
-def change_incident_status(incident_id: int, data: IncidentTransition, db: Database, user: CurrentUser):
+def change_incident_status(incident_id: RecordId, data: IncidentTransition, db: Database, user: CurrentUser):
     require_role(user, "regional_officer")
     incident = db.scalar(incident_query(user).where(IncidentReport.id == incident_id))
     if incident is None:
@@ -122,17 +130,24 @@ def change_incident_status(incident_id: int, data: IncidentTransition, db: Datab
     return incident
 
 
-class RequisitionCreate(BaseModel):
+class RequisitionFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resource_type: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
-    quantity: int = Field(gt=0, le=2_147_483_647)
+    quantity: int = Field(strict=True, gt=0, le=2_147_483_647)
     justification: Text
 
 
-class RequisitionView(RequisitionCreate):
+class RequisitionCreate(RequisitionFields):
+    @field_validator("resource_type", "justification")
+    @classmethod
+    def validate_text(cls, value):
+        return meaningful_text(value.strip())
+
+
+class RequisitionView(RequisitionFields):
     model_config = ConfigDict(from_attributes=True)
     id: int
-    region_id: int
+    region_id: BodyId
     status: RequisitionStatus
     admin_remark: str | None
     reviewed_at: datetime | None
@@ -144,6 +159,11 @@ class RequisitionDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     status: Literal["approved", "denied"]
     reason: Text
+
+    @field_validator("reason")
+    @classmethod
+    def validate_text(cls, value):
+        return meaningful_text(value.strip())
 
 
 @router.post("/requisitions", status_code=201, response_model=RequisitionView)
@@ -180,7 +200,7 @@ def list_requisitions(
 
 
 @router.get("/requisitions/{request_id}", response_model=RequisitionView)
-def get_requisition(request_id: int, db: Database, user: CurrentUser):
+def get_requisition(request_id: RecordId, db: Database, user: CurrentUser):
     item = db.scalar(requisition_query(user).where(ResourceRequest.id == request_id))
     if item is None:
         raise HTTPException(404, "Request not found")
@@ -188,7 +208,7 @@ def get_requisition(request_id: int, db: Database, user: CurrentUser):
 
 
 @router.patch("/requisitions/{request_id}/decision", response_model=RequisitionView)
-def review_request(request_id: int, data: RequisitionDecision, db: Database, user: CurrentUser):
+def review_request(request_id: RecordId, data: RequisitionDecision, db: Database, user: CurrentUser):
     require_role(user, "super_admin")
     item = db.get(ResourceRequest, request_id)
     if item is None:
@@ -211,21 +231,28 @@ def review_request(request_id: int, data: RequisitionDecision, db: Database, use
 
 class FeedbackCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    region_id: int
-    rating: int = Field(ge=1, le=5)
+    region_id: BodyId
+    rating: int = Field(strict=True, ge=1, le=5)
     comment: str = Field(default="", max_length=4000)
+
+    @field_validator("comment")
+    @classmethod
+    def validate_text(cls, value):
+        if not value.strip():
+            return ""
+        return meaningful_text(value.strip())
 
 
 class RoleAssignment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["citizen", "regional_officer", "provincial_admin"]
-    province_id: int | None = None
-    region_id: int | None = None
+    province_id: BodyId | None = None
+    region_id: BodyId | None = None
 
 
 class AdvisoryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    city_id: int
+    city_id: BodyId
 
 
 def advisory_threshold() -> float:
@@ -293,7 +320,7 @@ def draft_advisory(data: AdvisoryRequest, db: Database, user: CurrentUser):
 
 
 @router.get("/admin/users", response_model=list[Profile])
-def user_list(db: Database, user: CurrentUser, limit: PageSize = 50, offset: int = Query(0, ge=0)):
+def user_list(db: Database, user: CurrentUser, limit: PageSize = 50, offset: int = Query(0, ge=0, le=2_147_483_647)):
     require_role(user, "super_admin")
     return db.scalars(select(User).order_by(User.id).offset(offset).limit(limit)).all()
 
@@ -323,7 +350,7 @@ def provinces(db: Database, user: CurrentUser):
 
 
 @router.patch("/admin/users/{user_id}/role", response_model=Profile)
-def assign_role(user_id: int, data: RoleAssignment, db: Database, user: CurrentUser):
+def assign_role(user_id: RecordId, data: RoleAssignment, db: Database, user: CurrentUser):
     require_role(user, "super_admin")
     target = db.scalar(select(User).where(User.id == user_id).with_for_update())
     if target is None:

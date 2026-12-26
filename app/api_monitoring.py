@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import and_, func, or_, select
 
+from app.input_validation import RecordId
 from app.api_auth import CurrentUser, Database, require_role
 from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE, FORECAST_HISTORY_HOURS, hourly_tail
 from app.city_catalogue import CATALOGUE
@@ -66,7 +67,7 @@ def city_scope(user: User):
         raise HTTPException(403, "This account has no monitoring scope") from None
 
 
-def scoped_city(db: Database, user: CurrentUser, city_id: int) -> City:
+def scoped_city(db: Database, user: CurrentUser, city_id: RecordId) -> City:
     city = db.scalar(city_scope(user).where(City.id == city_id))
     if city is None:
         raise HTTPException(404, "City not found in your scope")
@@ -167,7 +168,7 @@ def cities(db: Database, user: CurrentUser):
 
 @router.get("/cities/{city_id}/history", response_model=list[Observation])
 def history(
-    city_id: int,
+    city_id: RecordId,
     db: Database,
     user: CurrentUser,
     hours: Annotated[int, Query(ge=1, le=24 * 31)] = 72,
@@ -203,7 +204,7 @@ def favorites(db: Database, user: CurrentUser):
 
 
 @router.get("/cities/{city_id}/pipeline")
-def city_pipeline(city_id: int, db: Database, user: CurrentUser):
+def city_pipeline(city_id: RecordId, db: Database, user: CurrentUser):
     require_role(user, "super_admin", "provincial_admin", "regional_officer")
     city = scoped_city(db, user, city_id)
     now = datetime.now(timezone.utc)
@@ -236,7 +237,7 @@ def city_pipeline(city_id: int, db: Database, user: CurrentUser):
 
 
 @router.get("/cities/{city_id}/forecast")
-def forecast(city_id: int, db: Database, user: CurrentUser, hours: Literal["24", "48"] = "24"):
+def forecast(city_id: RecordId, db: Database, user: CurrentUser, hours: Literal["24", "48"] = "24"):
     city = scoped_city(db, user, city_id)
     horizon = int(hours)
     now = datetime.now(timezone.utc)
@@ -299,7 +300,7 @@ def forecast(city_id: int, db: Database, user: CurrentUser, hours: Literal["24",
 
 
 @router.post("/favorites/{city_id}", response_model=CityView)
-def favorite(city_id: int, db: Database, user: CurrentUser):
+def favorite(city_id: RecordId, db: Database, user: CurrentUser):
     from app.crud import add_favorite
     from sqlalchemy.exc import IntegrityError
 
@@ -318,7 +319,7 @@ def favorite(city_id: int, db: Database, user: CurrentUser):
 
 
 @router.delete("/favorites/{city_id}", status_code=204)
-def unfavorite(city_id: int, db: Database, user: CurrentUser):
+def unfavorite(city_id: RecordId, db: Database, user: CurrentUser):
     from app.crud import remove_favorite
 
     require_role(user, "citizen")

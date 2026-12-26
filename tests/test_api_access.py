@@ -381,3 +381,14 @@ def test_advisory_alerts_feedback_and_admin_role_contracts(api, monkeypatch):
     })
     assert assigned.status_code == 200
     assert assigned.json()["role"] == "regional_officer" and assigned.json()["province_id"] == 1
+
+
+def test_validation_omits_submitted_secrets(api):
+    client, *_ = api
+    secret = secrets.token_hex(4)
+    response = client.post("/api/v1/auth/register", json={
+        "email": "bad@domain", "name": "Citizen", "password": secret,
+    })
+    assert response.status_code == 422
+    assert secret not in response.text
+    assert all("input" not in error for error in response.json()["detail"])
