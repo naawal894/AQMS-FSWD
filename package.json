@@ -12,6 +12,6 @@
     "migrate": "python -m alembic upgrade head",
     "seed": "python -m app.seed",
     "seed:admin": "python -m app.seed_admin",
-    "test": "python -m pytest -q"
+    "test": "python -m pytest -q tests"
   }
 }

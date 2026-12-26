@@ -57,7 +57,7 @@ def _load_continuous_series(db, city_id: int, source: str, station_id: str | Non
         return None
     dates = hourly_tail(hourly)
     values = [hourly[date] for date in dates]
-    # Three non-overlapping 48-hour holdouts after the initial training window.
+    # Require at least three non-overlapping 48-hour holdouts after the initial training window.
     if len(values) < FORECAST_HISTORY_HOURS:
         return None
     return dates, values, most_recent

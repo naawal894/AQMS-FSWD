@@ -2,11 +2,34 @@
 
 This repository continues the team's work from [warda-git/AQMS-FSWD](https://github.com/warda-git/AQMS-FSWD). The original repository contains the earlier commit history.
 
-Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 10 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
+Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 11 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
+
+## Run the submission locally
+
+Use Python 3.12 and Node.js 24. Open PowerShell in the extracted project directory.
+This demo uses a local SQLite file. PostgreSQL setup is covered below.
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+npm --prefix frontend ci
+$env:AQMS_JWT_SECRET = python -c "import secrets; print(secrets.token_hex(32))"
+$env:DATABASE_URL = "sqlite:///./aqms.db"
+npm run migrate
+npm run seed
+npm run dev
+```
+
+Open the URL printed by Vite (usually http://localhost:5173) and register a citizen.
+The API listens on port 8000. The worker needs internet access for readings and history.
+For later starts activate the same environment, set the two variables and run `npm run dev`.
+Changing the signing key invalidates earlier sessions. Keep a stable private key for persistent use.
+Sign-in returns an HS256 JWT bearer token valid for 30 minutes.
 
 ## Capstone Upgrade Highlights
 
-- **101 verified cities** across Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad Capital Territory, Azad Jammu & Kashmir, and Gilgit-Baltistan (reconciled from 109 entries with preserved IDs, aliases, and 7 pending localities documented in `docs/city-catalogue.md`).
+- **102 verified cities** across Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad Capital Territory, Azad Jammu & Kashmir, and Gilgit-Baltistan (reconciled from 109 entries with preserved IDs, aliases, and 6 pending localities documented in `docs/city-catalogue.md`).
 - **Terrain map & drawer:** Default Esri World Shaded Relief basemap (`VITE_TILE_URL=off` offline fallback), bundled public-domain `PAK-ADM1` and northern disputed boundary GeoJSON (`docs/map-geography.md`), zoom-dependent numeric AQI badges, reduced-motion `flyTo`, scoped filters, and responsive `CityDetailDrawer`.
 - **City analytics & comparison:** Pure TypeScript history/comparison/forecast/anomaly engine (`frontend/src/analytics/statistics.ts`, tested via `node --test scripts/test_analytics_statistics.mjs`), 30-day (`720h`) window, gap-preserving charts, source-honest pollutant trends (WAQI sub-indices vs Hawanama PM2.5 µg/m³ vs CAMS AQI), intersecting-bucket multi-city comparison, and persistence-benchmarked forecast evaluation.
 - **Role-scoped staff portals:** Consistent editorial design tokens, CAMS estimate visibility, and role-safe map drawers across Citizen, Regional Officer, Provincial Admin, and Super Admin.
@@ -104,7 +127,7 @@ AQMS-FSWD/
 
 ## Database Schema
 
-The database contains **13 SQLAlchemy ORM tables**:
+The database contains **15 SQLAlchemy ORM tables**:
 
 1. provinces
 2. regions
@@ -119,6 +142,8 @@ The database contains **13 SQLAlchemy ORM tables**:
 11. resource_requests
 12. feedback
 13. advisories
+14. forecast_runs
+15. audit_events
 
 The schema includes:
 
@@ -158,7 +183,7 @@ python -m pip install -r requirements.txt
 
 ### Step 2: Configure Database
 
-Copy `.env.example` to `.env`.
+Set environment variables directly or create a private `.env` with DATABASE_URL and AQMS_JWT_SECRET. The submission omits environment files.
 
 For PostgreSQL, configure:
 
@@ -177,14 +202,13 @@ SQLite can also be used for simple local development.
 ```bash
 python -m alembic upgrade head
 python -m app.seed
-python -m app.seed_admin --email admin@example.com --password "YourStrongAdminPassword123" --stations "Lahore:11765"
+python -m app.seed_admin --email admin@example.com --password "$AQMS_ADMIN_PASSWORD"
 ```
 
 The geography seed script adds:
 
-- 4 provinces / administrative territories
-- 6 regions
-- 8 cities
+- 7 provinces / administrative territories
+- 102 verified cities
 
 The idempotent admin seed (`app/seed_admin.py`) also runs automatically inside Docker Compose's `migrate` service whenever `AQMS_ADMIN_EMAIL` and `AQMS_ADMIN_PASSWORD` are set in `.env`.
 
@@ -256,14 +280,15 @@ Apply the existing migrations and seed the reviewed city catalogue before starti
 ```powershell
 npm run migrate
 npm run seed
-npm run dev:all
+npm run dev
 ```
 
-For the live forecast demo, keep `npm run dev:all` running. `npm run dev` starts
-only the API and frontend. The worker also processes alerts, so use a local mail
-capture for rehearsals. The first polling cycle may take longer while the
-worker retrieves past CAMS estimates and trains a separate Ridge model per city.
-Refresh the monitor after publication.
+Keep the root command running. It starts the API, frontend and forecast worker
+with alert delivery disabled. Use `npm run dev:all` for enabled alerts with a
+configured mail service. Running Vite alone skips the worker.
+The worker automatically retrieves missing CAMS history and trains per-city
+Ridge models. Allow time for the first cycle. The visible dashboard refreshes
+every five minutes and when you return to the tab.
 
 The **24-hour and 48-hour** selectors control prediction length. Training needs
 **10 consecutive days** of hourly history from one source, ending within the last
@@ -658,17 +683,13 @@ The database/ML module provides functions and documented output formats for the 
 
 5. Multi-step forecasts may accumulate prediction errors.
 
-6. The 48-hour forecast graph is a historical demonstration.
+6. The standalone historical graph is separate from the live monitor's 24-hour and 48-hour forecasts.
 
-7. WAQI storage tests use representative response payloads, not verified live API calls.
+7. Live WAQI and email delivery depend on credentials and provider availability.
 
-8. Live WAQI integration and FastAPI endpoint testing require backend team integration.
+8. GitHub Actions PostgreSQL instances are temporary test databases, not permanent production databases.
 
-9. Frontend charts require integration with the backend API.
-
-10. GitHub Actions PostgreSQL instances are temporary test databases, not permanent production databases.
-
-11. The available Deliverable 2 document does not contain a separate ERD for an exact field-by-field comparison.
+9. The available Deliverable 2 document does not contain a separate ERD for an exact field-by-field comparison.
 
 ## Collaboration and Jira
 
@@ -699,7 +720,7 @@ https://github.com/warda-git/AQMS-FSWD
 
 The AQMS Database and Machine Learning modules provide a foundation for storing, validating, querying, and forecasting air quality information.
 
-The current implementation includes 13 relational tables, WAQI-format observation storage, cached-data fallback, Ridge Regression forecasting, and automated PostgreSQL testing.
+The current implementation includes 15 relational tables, WAQI-format observation storage, cached-data fallback, Ridge Regression forecasting, and automated PostgreSQL testing.
 
 As of December 9, 2026, all 43 configured automated tests have passed.
 

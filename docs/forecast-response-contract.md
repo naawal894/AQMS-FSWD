@@ -5,7 +5,7 @@
 
 The signed-in monitor calls `GET /api/v1/cities/{id}/forecast?hours=24`
 or `hours=48`. The worker in `app/forecast_job.py` fits a separate Ridge
-regression for each eligible city, using 96 initial hours plus three 48-hour
+regression for each eligible city, using at least 96 initial hours plus three to seven 48-hour
 evaluation windows. It uses the most recent continuous hourly series from
 one source. Source priority is WAQI, PAQI Hawanama, then Open-Meteo CAMS.
 The CAMS backfill requests past estimates only and retries incomplete series.
@@ -18,8 +18,8 @@ The CAMS backfill requests past estimates only and retries incomplete series.
   hours and required hours. Check the latest observation time, missing hours
   and worker status before retrying.
 - MAE and RMSE use the same source as training. Persistence repeats the last
-  known value. A smaller MAE beats this baseline on the three evaluation
-  windows only. CAMS validation does not establish accuracy against stations.
+  known value. A smaller MAE beats this baseline on the selected evaluation
+  windows only. When at least 12 observations overlap, the worker can also compare CAMS-based predictions with independent station or Hawanama data. CAMS validation does not establish accuracy against stations.
 
 The Python function described below is the separate standalone evaluation path.
 
