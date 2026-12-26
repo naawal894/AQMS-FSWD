@@ -19,16 +19,29 @@ async function test() {
       data: {name: "Browser Test", email, password},
     });
     assert(res.ok());
-    await page.goto(base + "/sign-in");
+    const scripts = new Set();
+    page.on("request", request => {
+      if (request.resourceType() === "script") scripts.add(new URL(request.url()).pathname);
+    });
+    const shell = await page.goto(base + "/sign-in");
+    assert.match(shell.headers()["cache-control"], /no-cache/);
+    await page.locator(".auth-submit").waitFor();
+    assert.equal(scripts.size, 1, "Sign-in should load only its entry script");
+    const js = await page.request.get(base + [...scripts][0], {headers: {"Accept-Encoding":"gzip"}});
+    assert.match(js.headers()["cache-control"], /immutable/);
+    assert.equal(js.headers()["content-encoding"], "gzip");
+    assert.equal((await page.request.get(base + "/assets/missing.js")).status(), 404);
     await page.locator('input[type="email"]').fill(email);
     await page.locator('input[type="password"]').fill(password);
     await page.locator(".auth-submit").click();
     await page.locator(".monitor-report").waitFor();
+    assert(![...scripts].some(s => /assets\/(staff|citizen-map|operations)-/.test(s)));
     for (const width of [1366, 360]) {
       await page.setViewportSize({width, height: 768});
       await page.goto(base + "/map");
       const map = page.locator(".pakistan-map.leaflet-container");
       await map.waitFor();
+      assert([...scripts].some(s => s.includes("/citizen-map-")));
       await page.locator(".city-count").first().waitFor();
       await page.getByRole("button", {name:"Expand map"}).click();
       await page.waitForLoadState("networkidle");
