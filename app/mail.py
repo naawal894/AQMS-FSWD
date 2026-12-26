@@ -1,11 +1,12 @@
 from contextlib import contextmanager
 from dataclasses import dataclass
-from email.message import EmailMessage
 from os import getenv
 from smtplib import SMTP, SMTPException, SMTPRecipientsRefused, SMTPResponseException
 import ssl
 
 from email_validator import validate_email
+
+from app.email_message import compose
 
 
 @dataclass(frozen=True, repr=False)
@@ -63,9 +64,7 @@ def deliver(recipient: str, subject: str, content: str) -> str:
     settings = _settings()
     if settings is None:
         return "unconfigured"
-    message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = settings.sender, recipient, subject
-    message.set_content(content)
+    message = compose(settings.sender, recipient, subject, content)
     submitting = accepted = False
     try:
         with _session(settings) as smtp:

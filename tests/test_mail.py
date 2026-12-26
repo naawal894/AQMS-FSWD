@@ -59,3 +59,22 @@ def test_acceptance_survives_quit_disconnect(relay):
     factory.return_value.__exit__.side_effect = SMTPServerDisconnected("disconnected after acceptance")
     assert mail.deliver("test@example.com", "Smoke test", "Test message") == "sent"
     assert [call[0] for call in smtp.method_calls] == ["starttls", "login", "send_message"]
+
+
+@pytest.mark.parametrize("subject", ["Verify your AQMS email", "Reset your AQMS password"])
+def test_branded_message_keeps_copyable_code_and_text_fallback(relay, subject):
+    _, smtp = relay
+    assert mail.deliver("test@example.org", subject, "Verification\n\n001234\n") == "sent"
+    message = smtp.send_message.call_args.args[0]
+    assert message.get_content_type() == "multipart/alternative"
+    assert "001234" in message.get_body(("plain",)).get_content()
+    markup = message.get_body(("html",)).get_content()
+    assert "001234" in markup and "30 minutes" in markup
+    images = [part for part in message.walk() if part.get_content_maintype() == "image"]
+    assert len(images) == 2
+    assert all("cid:" + part["Content-ID"][1:-1] in markup for part in images)
+
+
+def test_alert_body_is_escaped():
+    message = mail.compose("sender@example.org", "test@example.org", "AQMS alert", "<b>quoted</b>")
+    assert "&lt;b&gt;quoted" in message.get_body(("html",)).get_content()
