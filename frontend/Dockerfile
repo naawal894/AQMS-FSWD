@@ -1,5 +1,6 @@
 FROM node:24-alpine AS build
 WORKDIR /app
+ARG VITE_ASSET_ORIGIN
 ARG VITE_TILE_URL
 ARG VITE_TILE_ATTRIBUTION
 COPY package.json package-lock.json ./

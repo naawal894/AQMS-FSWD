@@ -55,7 +55,7 @@ export function timestamp(value: string) {
 }
 
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+  constructor(readonly status: number, message: string, readonly retryAfter = 4) { super(message); }
 }
 
 export type RequestApi = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -68,6 +68,10 @@ export async function request<T>(path: string, token?: string, init: RequestInit
   if (response.status === 204) return undefined as T;
   if (!response.ok) {
     const error = await response.json().catch(() => null);
+    if (response.status === 429) {
+      const seconds = Math.max(1, Math.min(3600, Number(response.headers.get("Retry-After")) || 4));
+      throw new ApiError(429, `Too many requests. Try again in ${seconds} seconds.`, Math.ceil(seconds));
+    }
     const issue = Array.isArray(error?.detail) ? error.detail[0] : null;
     const field = issue?.loc?.at(-1);
     if (response.status === 422 && typeof field === "string" && typeof issue.msg === "string") {

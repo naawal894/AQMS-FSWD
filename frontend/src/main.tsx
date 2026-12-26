@@ -1,17 +1,19 @@
 import { validateForm } from "./input-validation";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, Snapshot } from "./api";
-import { CitizenDashboard } from "./citizen";
+
 import type { CitizenNavigate } from "./citizen";
-import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StaffPortal, StatusBadge } from "./staff";
+import { defaultLandingForRole, isRouteAllowedForRole, ROLE_LABELS, StatusBadge } from "./portal-routes";
 import type { IncidentRecord } from "./staff";
 import { AuthLayout } from "./auth-layout";
 import "./style.css";
 import "./citizen.css";
 
+const CitizenDashboard = lazy(() => import("./citizen").then(m => ({default: m.CitizenDashboard})));
+const StaffPortal = lazy(() => import("./staff").then(m => ({default: m.StaffPortal})));
 const CoordinatePickerMap = lazy(() =>
   import("./citizen-map").then(module => ({default: module.CoordinatePickerMap}))
 );
@@ -91,6 +93,7 @@ function CodeField({id, label, value, change, focus = false}: {
 function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (email: string) => void}) {
   const [email, setEmail] = useState("");
   const [codeRequested, setCodeRequested] = useState(false);
+  const [retry, setRetry] = useRetryTimer();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [code, setCode] = useState("");
@@ -121,9 +124,12 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
         setCodeRequested(true);
       }
     } catch (failure) {
-      setError(failure instanceof ApiError && failure.status === 429
-        ? "Too many attempts. Try again in a few minutes."
-        : failure instanceof ApiError ? failure.message : "Couldn’t reach AQMS. Try again.");
+      if (failure instanceof ApiError && failure.status === 429) {
+        setRetry(failure.retryAfter);
+        setError("Too many requests. Please wait before trying again.");
+        return;
+      }
+      setError(failure instanceof ApiError ? failure.message : "Couldn’t reach AQMS. Try again.");
     } finally {
       setBusy(false);
     }
@@ -152,12 +158,22 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
           <input name="confirm_password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} />
         </label>
       </>}
-      <button className="auth-submit" disabled={busy}>{busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
+      <button className="auth-submit" disabled={busy || retry > 0}>{retry ? `Try again in ${retry}s` : busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
       {codeRequested && <button type="button" className="secondary auth-resend" disabled={busy}
         onClick={() => { setError(""); setCode(""); setCodeRequested(false); }}>Request another code</button>}
     </form>
     <p className="auth-switch"><a href="/sign-in" onClick={event => navClick(event, onBack)}>Back to sign in</a></p>
   </AuthLayout>;
+}
+
+function useRetryTimer() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = window.setTimeout(() => setSeconds(n => n - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [seconds]);
+  return [seconds, setSeconds] as const;
 }
 
 function AuthView({signedIn}: {signedIn: (token: string) => void}) {
@@ -166,6 +182,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [retry, setRetry] = useRetryTimer();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -230,6 +247,11 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
       });
       signedIn(session.access_token);
     } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 429) {
+        setRetry(failure.retryAfter);
+        setError("Too many requests. Please wait before trying again.");
+        return;
+      }
       if (failure instanceof ApiError && failure.status === 401) {
         setError("Invalid email or password.");
       } else {
@@ -276,7 +298,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
         {!registering && <p className="auth-forgot"><a href="/forgot-password"
           onClick={event => navClick(event, () => switchMode("forgot-password"))}>Forgot password?</a></p>}
       </div>
-      <button className="auth-submit" disabled={busy}>{busy ? "Working…" : registering ? "Create account" : "Sign in"}</button>
+      <button className="auth-submit" disabled={busy || retry > 0}>{retry ? `Try again in ${retry}s` : busy ? "Working…" : registering ? "Create account" : "Sign in"}</button>
     </form>
     <p className="auth-switch">
       {registering ? <>
@@ -962,4 +984,19 @@ function App() {
     : <AuthView signedIn={handleSignIn} />;
 }
 
-createRoot(document.getElementById("root")!).render(<App />);
+class PortalBoundary extends Component<{children: ReactNode}> {
+  state = {failed: false};
+  static getDerivedStateFromError() { return {failed: true}; }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="citizen-panel" role="alert">
+      <h1>Couldn’t open this view</h1>
+      <p>Check your connection and reload to get the latest version.</p>
+      <button onClick={() => window.location.reload()}>Reload AQMS</button>
+    </main>;
+  }
+}
+
+createRoot(document.getElementById("root")!).render(
+  <PortalBoundary><Suspense fallback={<p role="status">Opening your workspace…</p>}><App /></Suspense></PortalBoundary>
+);

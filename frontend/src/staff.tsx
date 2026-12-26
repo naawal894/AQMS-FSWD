@@ -1,3 +1,4 @@
+import { ROLE_LABELS, StatusBadge, isRouteAllowedForRole, defaultLandingForRole } from "./portal-routes";
 import { validateForm } from "./input-validation";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent, ReactNode } from "react";
@@ -52,14 +53,6 @@ type AdvisoryDraft = {
   review_required: boolean;
 };
 
-export const ROLE_LABELS: Record<string, string> = {
-  citizen: "Citizen",
-  regional_officer: "Regional Officer",
-  provincial_admin: "Provincial Admin",
-  provincial_officer: "Provincial Admin",
-  super_admin: "Super Admin",
-};
-
 const NAV_BY_ROLE: Record<string, [string, string][]> = {
   regional_officer: [
     ["/region/incidents", "Incident inbox"],
@@ -93,30 +86,6 @@ const NAV_BY_ROLE: Record<string, [string, string][]> = {
   ],
 };
 
-export function defaultLandingForRole(role: string): string {
-  if (role === "regional_officer") return "/region/incidents?status=pending";
-  if (role === "provincial_admin") return "/province";
-  if (role === "super_admin") return "/admin/requisitions?status=pending";
-  return "/monitor";
-}
-
-export function isRouteAllowedForRole(role: string, pathname: string): boolean {
-  if (pathname === "/catalogue" || pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
-  if (role === "citizen") {
-    return ["/monitor", "/favorites", "/alerts", "/reports", "/feedback"].includes(pathname);
-  }
-  if (role === "regional_officer") {
-    return ["/region", "/region/incidents", "/region/advisories", "/region/requisitions"].includes(pathname);
-  }
-  if (role === "provincial_admin") {
-    return ["/province", "/province/incidents", "/province/requisitions"].includes(pathname);
-  }
-  if (role === "super_admin") {
-    return ["/admin", "/admin/requisitions", "/admin/incidents", "/admin/accounts", "/admin/feedback"].includes(pathname);
-  }
-  return false;
-}
-
 function navClick(event: MouseEvent<HTMLAnchorElement>, go: () => void) {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.defaultPrevented) return;
   event.preventDefault();
@@ -137,13 +106,6 @@ function syncQueryParam(key: string, value: string | null) {
   if (next !== window.location.pathname + window.location.search) {
     window.history.replaceState(null, "", next);
   }
-}
-
-export function StatusBadge({status}: {status: string}) {
-  return <span className="civic-status">
-    <span className={`civic-dot civic-dot-${status}`} aria-hidden="true" />
-    {status}
-  </span>;
 }
 
 const INCIDENT_FILTERS = ["pending", "investigating", "resolved", "all"] as const;

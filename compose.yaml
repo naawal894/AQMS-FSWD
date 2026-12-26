@@ -78,6 +78,7 @@ services:
     build:
       context: ./frontend
       args:
+        VITE_ASSET_ORIGIN: ${VITE_ASSET_ORIGIN:-}
         VITE_TILE_URL: ${VITE_TILE_URL:-}
         VITE_TILE_ATTRIBUTION: ${VITE_TILE_ATTRIBUTION:-}
     ports:
