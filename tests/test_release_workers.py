@@ -216,3 +216,34 @@ def test_publish_forecasts_uses_cams_fallback_and_prefers_waqi(worker_db):
         assert runs[2].evaluation["source"] == aqi_provider_data.CAMS_SOURCE
         assert runs[2].version == "ridge-cams-hourly-v1"
         assert db.scalar(select(func.count(Forecast.id)).where(Forecast.run_id == runs[2].id)) == 48
+
+
+def test_forecast_cycle_survives_outage_without_sending_alerts(monkeypatch):
+    calls = []
+
+    def outage():
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(worker, "ingest_hawanama", outage)
+    for name in ("backfill_cams_history", "ingest_estimates", "ingest", "publish_forecasts", "process_alerts"):
+        monkeypatch.setattr(worker, name, lambda name=name: calls.append(name))
+    worker.run_cycle(alerts=False)
+    assert calls == ["backfill_cams_history", "ingest_estimates", "ingest", "publish_forecasts"]
+
+
+def test_rolling_cams_holdouts_use_separate_measurements(worker_db):
+    latest = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    with worker_db.begin() as db:
+        for i in range(336):
+            stamp = latest - timedelta(hours=i)
+            db.add(AQIReading(city_id=1, source=aqi_provider_data.CAMS_SOURCE,
+                              recorded_at=stamp, aqi=120))
+            if i < 72:
+                db.add(AQIReading(city_id=1, source=aqi_provider_data.HAWANAMA_SOURCE,
+                                  recorded_at=stamp, aqi=100))
+    forecast_job.publish_forecasts()
+    with worker_db() as db:
+        run = db.scalars(select(ForecastRun)).one()
+        assert run.evaluation["origins"] == 5
+        assert run.evaluation["48"]["measured_check"] == {
+            "source": "PAQI_HAWANAMA", "samples": 72, "mae": 20.0}

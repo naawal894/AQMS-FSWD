@@ -60,8 +60,15 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
+      AQMS_WORKER_HEARTBEAT: /tmp/aqms-poll
       AQMS_WORKER_INTERVAL_SECONDS: ${AQMS_WORKER_INTERVAL_SECONDS:-900}
     command: ["python", "-m", "app.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.worker", "--check"]
+      interval: 60s
+      start_period: 10s
+      timeout: 15s
+      retries: 2
     depends_on:
       migrate:
         condition: service_completed_successfully

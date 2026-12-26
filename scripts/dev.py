@@ -1,4 +1,4 @@
-"""Run AQMS API, React frontend, and optional background worker together."""
+"""Run AQMS API, React frontend, and forecast worker together."""
 
 from argparse import ArgumentParser
 import os
@@ -60,7 +60,7 @@ def stop_process(name: str, proc: subprocess.Popen) -> None:
 
 def main() -> int:
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--worker", action="store_true", help="Also run the WAQI/alert/forecast worker")
+    parser.add_argument("--worker", action="store_true", help="Enable alert delivery as well as automatic forecast refresh")
     args = parser.parse_args()
 
     py = find_python()
@@ -70,8 +70,10 @@ def main() -> int:
     try:
         procs.append(start_process("api", [py, "-m", "uvicorn", "app.main:app", "--reload"], ROOT))
         procs.append(start_process("web", [npm, "run", "dev"], FRONTEND))
-        if args.worker:
-            procs.append(start_process("worker", [py, "-m", "app.worker"], ROOT))
+        worker = [py, "-m", "app.worker"]
+        if not args.worker:
+            worker.append("--no-alerts")
+        procs.append(start_process("worker", worker, ROOT))
 
         print("[aqms] API: http://127.0.0.1:8000 (docs: /docs) | Web: http://127.0.0.1:5173", flush=True)
         print("[aqms] Press Ctrl+C to stop all services.", flush=True)

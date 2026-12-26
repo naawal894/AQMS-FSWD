@@ -131,7 +131,10 @@ def test_catalogue_metadata_and_new_city_follow_geographic_scope(api):
     assert len(metadata["pending"]) == 7
     assert all(set(row) == {"provider_id", "name", "province", "reason"} for row in metadata["pending"])
 
+    assert client.get("/api/v1/cities/1/pipeline", headers=headers).status_code == 403
     set_role(engine, citizen_id, "regional_officer", region=1)
+    assert client.get("/api/v1/cities/1/pipeline", headers=headers).json()["required_hours"] == 240
+    assert client.get("/api/v1/cities/4/pipeline", headers=headers).status_code == 404
     assert client.get("/api/v1/catalogue", headers=headers).json() == {"aliases": {}, "pending": []}
     assert client.get("/api/v1/cities/4/history", headers=headers).status_code == 404
     assert client.get("/api/v1/cities/4/forecast", headers=headers).status_code == 404

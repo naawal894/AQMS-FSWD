@@ -1,5 +1,7 @@
 """Poll verified stations and process deduplicated SMTP alert attempts."""
 
+from argparse import ArgumentParser
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from os import getenv
 import logging
@@ -85,43 +87,45 @@ def process_alerts() -> None:
             db.commit()
 
 
+def run_cycle(*, alerts: bool):
+    """Retry failed stages next cycle without blocking independent providers or training."""
+    stages = [
+        ("Hawanama", ingest_hawanama),
+        ("CAMS history", backfill_cams_history),
+        ("CAMS current", ingest_estimates),
+        ("WAQI", ingest),
+        ("Ridge", publish_forecasts),
+    ]
+    if alerts:
+        stages.append(("alerts", process_alerts))
+    for name, stage in stages:
+        try:
+            missing = stage()
+            if missing:
+                logger.warning("%s incomplete for %s locations", name, missing)
+        except Exception as exc:
+            # Provider errors can contain credential-bearing URLs.
+            logger.warning("%s stage failed (%s). Will retry next cycle.", name, type(exc).__name__)
+
+
 def main() -> None:
+    parser = ArgumentParser()
+    parser.add_argument("--no-alerts", action="store_true")
+    parser.add_argument("--check", action="store_true", help="Check the local worker loop heartbeat")
+    args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    raw_interval = getenv("AQMS_WORKER_INTERVAL_SECONDS", "").strip() or "900"
-    interval = int(raw_interval)
+    interval = int(getenv("AQMS_WORKER_INTERVAL_SECONDS", "").strip() or "900")
     if interval < 60:
-        raise RuntimeError("AQMS_WORKER_INTERVAL_SECONDS must be at least 60")
+        raise RuntimeError("Set AQMS_WORKER_INTERVAL_SECONDS to at least 60")
+    heartbeat = getenv("AQMS_WORKER_HEARTBEAT")
+    if args.check:
+        if not heartbeat or not Path(heartbeat).is_file():
+            raise SystemExit(1)
+        raise SystemExit(int(time.time() - Path(heartbeat).stat().st_mtime > interval + 600))
     while True:
-        try:
-            ingest_hawanama()
-        except SQLAlchemyError:
-            logger.warning("PAQI Hawanama observation storage unavailable")
-        try:
-            failures = backfill_cams_history()
-            if failures:
-                logger.warning("CAMS history backfill incomplete for %s cities", failures)
-        except SQLAlchemyError:
-            logger.warning("CAMS history backfill storage unavailable")
-        try:
-            failures = ingest_estimates()
-            if failures:
-                logger.warning("CAMS estimates unavailable for %s cities", failures)
-        except SQLAlchemyError:
-            logger.warning("Model estimate storage unavailable")
-        try:
-            failures = ingest()
-            if failures:
-                logger.warning("WAQI ingestion reported %s failed station requests", failures)
-        except (RuntimeError, SQLAlchemyError):
-            logger.warning("Station ingestion unavailable")
-        try:
-            process_alerts()
-        except SQLAlchemyError:
-            logger.warning("Alert processing unavailable")
-        try:
-            publish_forecasts()
-        except SQLAlchemyError:
-            logger.warning("Forecast publishing unavailable")
+        if heartbeat:
+            Path(heartbeat).touch()
+        run_cycle(alerts=not args.no_alerts)
         time.sleep(interval)
 
 

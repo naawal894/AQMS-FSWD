@@ -202,6 +202,39 @@ def favorites(db: Database, user: CurrentUser):
     ).all()
 
 
+@router.get("/cities/{city_id}/pipeline")
+def city_pipeline(city_id: int, db: Database, user: CurrentUser):
+    require_role(user, "super_admin", "provincial_admin", "regional_officer")
+    city = scoped_city(db, user, city_id)
+    now = datetime.now(timezone.utc)
+    rows = []
+    for source in ("WAQI", HAWANAMA_SOURCE, CAMS_SOURCE):
+        station = city.waqi_station_id if source == "WAQI" else None
+        if source == "WAQI" and not station:
+            continue
+        samples = db.execute(select(AQIReading.recorded_at, AQIReading.fetched_at).where(
+            AQIReading.city_id == city_id, AQIReading.source == source,
+            AQIReading.station_id == station,
+            AQIReading.recorded_at.between(now - timedelta(days=60), now),
+            AQIReading.aqi >= 0,
+        )).all()
+        tail = hourly_tail(t for t, _ in samples)
+        last_fetch = max((utc_timestamp(t) for _, t in samples if t), default=None)
+        run = db.scalar(select(ForecastRun).where(
+            ForecastRun.city_id == city_id, ForecastRun.station_id == (station or source),
+        ).order_by(ForecastRun.last_observed_at.desc(), ForecastRun.issued_at.desc()).limit(1))
+        age = now - utc_timestamp(run.last_observed_at) if run else None
+        status = "waiting" if age is None else (
+            "expired" if age > CURRENT_MAX_AGE else
+            "expiring" if age >= CURRENT_MAX_AGE - timedelta(hours=1) else "current"
+        )
+        rows.append({"source": source, "hours": len(tail), "last_fetch": last_fetch,
+                     "last_input": tail[-1] if tail else None, "state": status,
+                     "published": utc_timestamp(run.issued_at) if run else None,
+                     "expires": utc_timestamp(run.last_observed_at) + CURRENT_MAX_AGE if run else None})
+    return {"required_hours": FORECAST_HISTORY_HOURS, "series": rows}
+
+
 @router.get("/cities/{city_id}/forecast")
 def forecast(city_id: int, db: Database, user: CurrentUser, hours: Literal["24", "48"] = "24"):
     city = scoped_city(db, user, city_id)
