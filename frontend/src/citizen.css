@@ -596,3 +596,21 @@
   .city-picker { width: 100%; }
   .citizen-panel { padding: 14px; }
 }
+
+.map-toolbar .map-filter-toggle { display: none; }
+#map-options { display: contents; }
+.map-hint { margin: 0 0 10px; }
+.pipeline-row { padding-block: 12px; border-top: 1px solid var(--color-rule); }
+.pipeline-row p { margin: 3px 0; font-size: .9rem; }
+@media (max-width: 767px) {
+  .map-toolbar .map-filter-toggle { display: inline-flex; }
+  #map-options[data-open="false"] { display: none; }
+  .map-toolbar .map-filter-field { flex: 1 1 100%; min-width: 0; }
+  .map-filter-field select { width: 100%; }
+  .map-toolbar-actions { margin: 0; width: 100%; }
+  .map-toolbar-actions button { flex: 1; }
+  .portal-header .portal-scope { display: none; }
+  .portal-header .citizen-brand { font-size: 1.2rem; gap: 6px; }
+  .portal-header .citizen-session button { padding-inline: 10px; }
+  .citizen-map-canvas.pakistan-map { height: clamp(345px, 51svh, 490px); }
+}

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useStat
 import type { MouseEvent, ReactNode } from "react";
 import { ApiError, epoch, request, timestamp } from "./api";
 import type { City, Profile, Province, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useMonitoringRefresh, useResource } from "./citizen-data";
 import type { ComparableChange, HistorySeries, MetricKey } from "./analytics/statistics";
 import { CityArtwork } from "./city-artwork";
 import { CityDetailDrawer } from "./city-detail-drawer";
@@ -152,6 +152,7 @@ function MonitoringMap({
   const [sourceFilter, setSourceFilter] = useState<"all" | "measured" | "estimate">("all");
   const [resetSignal, setResetSignal] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const selectedSnapshot = cities.find(item => item.city.id === selected);
   const selectedRegion = regions.find(region => region.id === selectedSnapshot?.city.region_id);
@@ -216,6 +217,11 @@ function MonitoringMap({
     </div>
     <div className="map-toolbar" role="search" aria-label="Map filters">
       <CityPicker cities={allCities} regions={regions} selected={selectedCity} onChoose={handleSearchChoose} />
+      <button type="button" className="map-filter-toggle secondary" aria-expanded={filtersOpen}
+        aria-controls="map-options" onClick={() => setFiltersOpen(open => !open)}>
+        Filters{provinceFilter || sourceFilter !== "all" ? " · active" : ""}
+      </button>
+      <div id="map-options" data-open={filtersOpen}>
       <div className="map-filter-field">
         <label htmlFor="map-province-filter">Province or territory</label>
         <select id="map-province-filter" value={provinceFilter} onChange={event => handleProvinceChange(event.target.value)}>
@@ -230,6 +236,7 @@ function MonitoringMap({
           <option value="measured">Measured stations</option>
           <option value="estimate">Model estimates</option>
         </select>
+      </div>
       </div>
       <div className="map-toolbar-actions">
         <button type="button" className="secondary" onClick={handleReset}>Reset view</button>
@@ -511,7 +518,7 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   ) => ReactNode;
 }) {
   const [location, setLocation] = useState(readLocation);
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useMonitoringRefresh(location.allowed && ["/monitor", "/catalogue", "/compare", "/map"].includes(location.path));
   const [savedRevision, setSavedRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -645,13 +652,16 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
       <main className="citizen-main" id="citizen-main" tabIndex={-1}>
         <div className="citizen-page-heading"><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1>
           {location.allowed && location.path === "/monitor" && <div className="monitor-controls">
-            {!catalogue.error && <button type="button" className="secondary" disabled={catalogue.loading}
+            {!catalogue.error && <button type="button" className="secondary" disabled={catalogue.refreshing}
               onClick={() => setRevision(value => value + 1)}>Refresh data</button>}
             {cityOptions.length > 0 && <CityPicker cities={cityOptions} regions={regions.data ?? []}
               selected={selected?.city} onChoose={openCity} />}
             <a href="/catalogue" onClick={event => navigateLink(event, () => navigate("/catalogue"))}>All cities</a>
           </div>}
         </div>
+        {catalogue.stale && catalogue.updated && <p role="status" className="citizen-notice">
+          Refresh failed. Showing the last successful city update from {timestamp(new Date(catalogue.updated).toISOString())}.
+        </p>}
         {!location.allowed && (
           <section className="citizen-panel" role="alert">
             <h2>403 — Citizen accounts cannot access {location.rawPathname}</h2>

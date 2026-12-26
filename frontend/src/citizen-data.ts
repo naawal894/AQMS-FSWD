@@ -1,20 +1,52 @@
 import { useEffect, useState } from "react";
-import type { RequestApi, Snapshot } from "./api";
+import { ApiError, type RequestApi, type Snapshot } from "./api";
+
+export function useMonitoringRefresh(active: boolean) {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    let lastAttempt = Date.now();
+    const refresh = () => {
+      if (document.hidden || Date.now() - lastAttempt < 60_000) return;
+      lastAttempt = Date.now();
+      setRevision(value => value + 1);
+    };
+    const timer = window.setInterval(refresh, 300_000);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
+    };
+  }, [active]);
+  return [revision, setRevision] as const;
+}
 
 export function useResource<T>(api: RequestApi, path: string | null, revision = 0) {
-  const [result, setResult] = useState<{path: string; revision: number; data?: T; error?: true}>();
+  type Result = {api: RequestApi; path: string; revision: number; data?: T; updated?: number; error?: boolean};
+  const [result, setResult] = useState<Result>();
+  const keep = path === "/cities" || path === "/regions" || path === "/provinces";
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
     api<T>(path, {signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) setResult({path, revision, data});
-    }).catch(() => {
-      if (!controller.signal.aborted) setResult({path, revision, error: true});
+      if (!controller.signal.aborted) setResult({api, path, revision, data, updated: Date.now()});
+    }).catch(error => {
+      if (controller.signal.aborted) return;
+      const retryable = !(error instanceof ApiError) || error.status >= 500;
+      setResult(old => keep && retryable && old?.api === api && old.path === path && old.data !== undefined
+        ? {...old, revision, error: true} : {api, path, revision, error: true});
     });
     return () => controller.abort();
-  }, [api, path, revision]);
-  const current = path && result?.path === path && result.revision === revision ? result : undefined;
-  return {data: current?.data, error: current?.error, loading: Boolean(path && !current)};
+  }, [api, path, revision, keep]);
+  const same = result?.api === api && result.path === path ? result : undefined;
+  const pending = Boolean(path && same?.revision !== revision);
+  const current = !pending || keep ? same : undefined;
+  return {data: current?.data, updated: current?.updated, refreshing: pending,
+    stale: current?.error && current.data !== undefined,
+    error: !pending && current?.error && current.data === undefined,
+    loading: pending && current?.data === undefined};
 }
 
 // WAQI reports the US EPA index scale. These are category boundaries, not station data.

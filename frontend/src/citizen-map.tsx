@@ -299,7 +299,7 @@ export default function CitizenMap({
     setMapVersion(value => value + 1);
     const onZoomEnd = () => setZoom(map.getZoom());
     map.on("zoomend", onZoomEnd);
-    const resize = new ResizeObserver(() => { map.invalidateSize({pan: false}); });
+    const resize = new ResizeObserver(() => { map.invalidateSize({pan: true, animate: false}); });
     resize.observe(container.current);
     return () => {
       map.off("zoomend", onZoomEnd);
@@ -435,7 +435,7 @@ export default function CitizenMap({
       ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Using local boundary view."
       : null;
   return <>
-    <p className="citizen-note map-hint">Circles count cities. Select a circle or zoom in to see individual AQI readings.</p>
+    <p className="citizen-note map-hint">Drag to pan. Scroll, pinch or tap a city count to zoom in. Individual markers show AQI.</p>
     {notice && <p className="citizen-note" role="status">{notice}</p>}
     <div className={mapClass} data-expanded={expanded} data-offline={!tileUrl || tileError}
       ref={container} aria-label="Pakistan map of monitored city locations" />

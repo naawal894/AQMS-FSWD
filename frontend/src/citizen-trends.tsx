@@ -38,7 +38,7 @@ type Forecast =
   | {
       status: "predicted"; source?: string; issued_at: string; last_observed_at: string; version: string;
       horizon_hours?: number;
-      evaluation: {mae: number; rmse: number; persistence_mae?: number}; evaluation_origins: number;
+      evaluation: {mae: number; rmse: number; persistence_mae?: number; outside_training_range?: boolean; measured_check?: {source: string; samples: number; mae: number} | null}; evaluation_origins: number;
       points: {forecast_for: string; predicted_aqi: number}[];
     };
 
@@ -426,6 +426,11 @@ export function CityForecast({
         The solid line shows {forecastSourceLabel} {historySeries === "estimated" ? "estimates" : "readings"}.
         {" "}The dashed line shows the {hours}-hour Ridge forecast for {city.name}.
       </p>
+      {reduction !== null && reduction < 0 && <p className="citizen-notice">
+        Lower confidence · On recent evaluation windows, repeating the last reading had less error than Ridge.
+      </p>}
+      {(run.evaluation?.outside_training_range || points.some(p => p.predictedAqi > 500)) &&
+        <p className="citizen-notice">Some predictions exceed the training range or the displayed AQI scale. Treat extremes cautiously.</p>}
       <div className="history-summary-grid forecast-summary-grid" role="group" aria-label="Forecast summary">
         <div className="history-stat-card">
           <span className="history-stat-label">Predicted peak</span>
@@ -490,6 +495,8 @@ export function CityForecast({
       <details><summary>Forecast method and evaluation</summary>
         <p>Model {run.version} · Last input {timestamp(run.last_observed_at)}</p>
         {historySeries === "estimated" && <p>Errors are measured against held-out CAMS estimates, not ground station readings.</p>}
+        {run.evaluation?.measured_check && <p>Separate check against {sourceLabel(run.evaluation.measured_check.source)} ·
+          {" "}{run.evaluation.measured_check.samples} matching hours · MAE {run.evaluation.measured_check.mae.toFixed(1)} AQI</p>}
         {run.evaluation && (
           <>
             <p>

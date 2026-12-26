@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
 import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
-import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useResource } from "./citizen-data";
+import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useMonitoringRefresh, useResource } from "./citizen-data";
 
 import { CityDetailDrawer } from "./city-detail-drawer";
 import { CityDirectory } from "./city-directory";
@@ -1028,6 +1028,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
     </div>
 
     <CityCards cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
+    {selectedCity && <PipelineStatus cityId={selectedCity.id} api={api} revision={revision} />}
     {selectedCity && (
       <div className="civic-split-grid">
         <Suspense fallback={<p role="status">Loading history…</p>}>
@@ -1040,7 +1041,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
             city={selectedCity}
             api={api}
             revision={revision}
-            headlineSource={selectedSnapshot && displayedReading(selectedSnapshot) ? sourceLabel(displayedReading(selectedSnapshot)!.source) : undefined}
+            headlineSource={selectedSnapshot ? displayedReading(selectedSnapshot)?.source : undefined}
           />
         </Suspense>
       </div>
@@ -1075,6 +1076,7 @@ function StaffMapSection({
   const [sourceFilter, setSourceFilter] = useState<"all" | "measured" | "estimate">("all");
   const [resetSignal, setResetSignal] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const regionProvince = useMemo(() => new Map(regions.map(r => [r.id, r.province_id])), [regions]);
   const scopedProvinces = useMemo(() => {
@@ -1135,6 +1137,11 @@ function StaffMapSection({
           ))}
         </select>
       </div>
+      <button type="button" className="map-filter-toggle secondary" aria-expanded={filtersOpen}
+        aria-controls="map-options" onClick={() => setFiltersOpen(open => !open)}>
+        Filters{provinceFilter || sourceFilter !== "all" ? " · active" : ""}
+      </button>
+      <div id="map-options" data-open={filtersOpen}>
       {scopedProvinces.length > 1 && (
         <div className="map-filter-field">
           <label htmlFor="staff-map-province-filter">Province or territory</label>
@@ -1162,6 +1169,7 @@ function StaffMapSection({
           <option value="measured">Measured stations</option>
           <option value="estimate">Model estimates</option>
         </select>
+      </div>
       </div>
       <div className="map-toolbar-actions">
         <button type="button" className="secondary" onClick={handleReset}>Reset view</button>
@@ -1237,7 +1245,7 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
     window.location.pathname === "/" ? landingPathname : window.location.pathname
   );
   const [menuOpen, setMenuOpen] = useState(false);
-  const [revision, setRevision] = useState(0);
+  const [revision, setRevision] = useMonitoringRefresh([overview, "/catalogue", "/compare", "/map"].includes(pathname));
   const headingRef = useRef<HTMLHeadingElement>(null);
 
   const api: RequestApi = useCallback(async <T,>(path: string, init?: RequestInit) => {
@@ -1320,11 +1328,14 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
       <main className="citizen-main" id="staff-main" tabIndex={-1}>
         <div className="citizen-page-heading">
           <h1 ref={headingRef} tabIndex={-1}>{currentTitle}</h1>
-          <button type="button" className="secondary" disabled={catalogue.loading} onClick={() => setRevision(v => v + 1)}>
+          <button type="button" className="secondary" disabled={catalogue.refreshing} onClick={() => setRevision(v => v + 1)}>
             Refresh data
           </button>
         </div>
 
+        {catalogue.stale && catalogue.updated && <p role="status" className="citizen-notice">
+          Refresh failed. Showing the last successful city update from {timestamp(new Date(catalogue.updated).toISOString())}.
+        </p>}
         {!allowed && (
           <section className="citizen-panel" role="alert">
             <h2>403 — This role cannot access {pathname}</h2>
@@ -1390,4 +1401,26 @@ export function StaffPortal({token, profile, onSignOut, renderProfile}: {
       </main>
     </div>
   </div>;
+}
+
+function PipelineStatus({cityId, api, revision}: {cityId: number; api: RequestApi; revision: number}) {
+  type Series = {source: string; hours: number; last_fetch: string | null; last_input: string | null;
+    published: string | null; expires: string | null; state: string};
+  const status = useResource<{required_hours: number; series: Series[]}>(api, `/cities/${cityId}/pipeline`, revision);
+  if (!status.data) return <p role="status">{status.error ? "Pipeline status unavailable." : "Checking forecast sources…"}</p>;
+  const active = status.data.series.find(s => s.state === "current" || s.state === "expiring");
+  return <section className="citizen-panel">
+    <h2>Forecast status</h2>
+    <p role="status">{active
+      ? (active.state === "expiring" ? "One hour or less left. Check the worker. " : "") +
+        sourceLabel(active.source) + " forecast expires " + timestamp(active.expires!)
+      : "No current forecast. Check the worker and recent history."}</p>
+    <details><summary>Source history and publication times</summary>
+      {status.data.series.map(s => <div key={s.source} className="pipeline-row">
+        <strong>{sourceLabel(s.source)} · {s.hours} consecutive hours ({status.data!.required_hours} needed)</strong>
+        <p>Last fetch {s.last_fetch ? timestamp(s.last_fetch) : "unavailable"} · Latest input {s.last_input ? timestamp(s.last_input) : "unavailable"}</p>
+        <p>{s.published ? "Published " + timestamp(s.published) + " · " + s.state : "No publication yet"}</p>
+      </div>)}
+    </details>
+  </section>;
 }
