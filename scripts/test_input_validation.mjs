@@ -14,4 +14,6 @@ test("free text, names, new passwords and codes reject invalid content", () => {
   assert.equal(fieldIssue("name","علی O’Neil-Smith"),"");
   assert.equal(fieldIssue("description","سموگ"),"");
   assert.equal(fieldIssue("code","-_".repeat(16)),"");
+  assert.equal(fieldIssue("code","001234"),"");
+  for (const invalid of ["12345","1234567","AB1234"]) assert.ok(fieldIssue("code",invalid));
 });

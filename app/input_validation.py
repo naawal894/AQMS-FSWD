@@ -7,7 +7,7 @@ from pydantic import AfterValidator, BeforeValidator, EmailStr, Field, StringCon
 
 RecordId = Annotated[int, Field(gt=0, le=2_147_483_647)]
 BodyId = Annotated[RecordId, Field(strict=True)]
-Code = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{32}$")]
+Code = Annotated[str, Field(pattern=r"^(?:[0-9]{6}|[A-Za-z0-9_-]{32})$")]
 
 
 def bare_address(value):

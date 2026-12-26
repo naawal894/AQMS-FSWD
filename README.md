@@ -2,7 +2,7 @@
 
 This repository continues the team's work from [warda-git/AQMS-FSWD](https://github.com/warda-git/AQMS-FSWD). The original repository contains the earlier commit history.
 
-Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 11 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
+Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 12 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
 
 ## Run the submission locally
 
@@ -26,6 +26,7 @@ The API listens on port 8000. The worker needs internet access for readings and 
 For later starts activate the same environment, set the two variables and run `npm run dev`.
 Changing the signing key invalidates earlier sessions. Keep a stable private key for persistent use.
 Sign-in returns an HS256 JWT bearer token valid for 30 minutes.
+Run migrations before starting the updated API. Email verification and recovery issue six-digit codes valid for 30 minutes with five attempts per code. Requests have a 15-minute cooldown. Keep the JWT secret stable while codes are outstanding.
 
 ## Capstone Upgrade Highlights
 

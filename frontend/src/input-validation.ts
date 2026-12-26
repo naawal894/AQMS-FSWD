@@ -22,7 +22,7 @@ export function fieldIssue(kind: string, value: string): string {
       if (Array.from(value).length < 12) return "Use at least 12 characters.";
       break;
     case "code":
-      if (!/^[A-Za-z0-9_-]{32}$/.test(value)) return "Enter the 32-character code from your email.";
+      if (!/^(?:[0-9]{6}|[A-Za-z0-9_-]{32})$/.test(value)) return "Enter the six-digit code from your email.";
       break;
     case "description":
       if (!/[\p{L}\p{N}]/u.test(text) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(text))

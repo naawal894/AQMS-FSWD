@@ -113,9 +113,9 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
         <div>
           <label htmlFor="recovery-code">Reset code</label>
           <input id="recovery-code" name="code" ref={resetCode} autoComplete="one-time-code"
-            autoCapitalize="none" spellCheck={false} required minLength={32} maxLength={32}
+            autoCapitalize="none" spellCheck={false} required inputMode="numeric" minLength={6} maxLength={32}
             aria-describedby="recovery-code-help" />
-          <p id="recovery-code-help" className="auth-field-help">Enter the 32-character code from your email.</p>
+          <p id="recovery-code-help" className="auth-field-help">Enter the six-digit code from your email.</p>
         </div>
         <div>
           <label htmlFor="recovery-password">New password</label>
@@ -284,7 +284,7 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
     if (params.get("registered") !== "1") return;
     if (!profile.email_verified_at) {
       setChallengeRequested(true);
-      setNote("Account created. Check your inbox for your 32-character verification code to enable air quality alerts and password recovery.");
+      setNote("Account created. Check your inbox for your six-digit verification code to enable air quality alerts and password recovery.");
     }
     params.delete("registered");
     const nextSearch = params.toString();
@@ -326,7 +326,7 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
         setNote("Email is already verified.");
       } else {
         setChallengeRequested(true);
-        setNote("Verification email requested. Check your inbox and enter the 32-character code within 30 minutes.");
+        setNote("Verification email requested. Check your inbox and enter the six-digit code within 30 minutes.");
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
@@ -392,11 +392,11 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
             </button>
           </div>
           <form onSubmitCapture={validateForm} onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
-            <label>32-character verification code (case-sensitive)
-              <input name="code" value={code} onChange={e => setCode(e.target.value)}
-                minLength={32} maxLength={32} required placeholder="Paste 32-character code from email" />
+            <label>six-digit verification code
+              <input name="code" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)}
+                inputMode="numeric" minLength={6} maxLength={32} required placeholder="Paste six-digit code from email" />
             </label>
-            <button disabled={busy || code.trim().length !== 32}>Verify email</button>
+            <button disabled={busy || !code.trim()}>Verify email</button>
           </form>
         </>
       )}

@@ -97,7 +97,7 @@ def test_register_auto_sends_verification_code_when_smtp_configured(api, monkeyp
     assert login.status_code == 200
     headers = {"Authorization": "Bearer " + login.json()["access_token"]}
     code = messages[0][2].strip().splitlines()[-1]
-    assert len(code) == 32
+    assert len(code) == 6 and code.isdigit()
     verified = client.post("/api/v1/auth/email/verify", headers=headers, json={"code": code})
     assert verified.status_code == 200
     assert verified.json()["email_verified_at"] is not None
@@ -392,3 +392,25 @@ def test_validation_omits_submitted_secrets(api):
     assert response.status_code == 422
     assert secret not in response.text
     assert all("input" not in error for error in response.json()["detail"])
+
+
+def test_six_digit_attempt_limit_and_legacy_codes(api, monkeypatch):
+    from hashlib import sha256
+    from app import api_auth
+    client, engine = api
+    uid, headers = register_and_login(client, "attempts@example.org")
+    monkeypatch.setattr(api_auth, "is_configured", lambda: True)
+    monkeypatch.setattr(api_auth, "deliver", lambda *args: "sent")
+    monkeypatch.setattr(api_auth, "randbelow", lambda limit: 7)
+    path = "/api/v1/auth/email/"
+    assert client.post(path+"challenge", headers=headers).status_code == 202
+    for code in ["000008"] * 5 + ["000007"]:
+        assert client.post(path+"verify", headers=headers, json={"code": code}).status_code == 422
+    with Session(engine) as db:
+        user = db.get(User, uid)
+        assert user.email_attempts == 5
+        legacy = secrets.token_urlsafe(24)
+        user.email_challenge_hash = sha256(legacy.encode()).hexdigest()
+        user.email_attempts = 0
+        db.commit()
+    assert client.post(path+"verify", headers=headers, json={"code": legacy}).status_code == 200

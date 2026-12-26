@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from os import environ
-from secrets import token_urlsafe
+from secrets import randbelow
+import hmac
 from typing import Annotated
 
 import jwt
@@ -35,6 +36,28 @@ def signing_key() -> str:
     if len(key.encode()) < 32:
         raise RuntimeError("AQMS_JWT_SECRET must contain at least 32 bytes")
     return key
+
+
+def new_code() -> str:
+    return f"{randbelow(1_000_000):06d}"
+
+
+def code_digest(purpose: str, email: str, code: str) -> str:
+    if len(code) == 32:  # Allow outstanding legacy challenges until their original expiry.
+        return sha256(code.encode()).hexdigest()
+    payload = f"aqms-code:{purpose}:{email.lower()}:{code}".encode()
+    return hmac.digest(signing_key().encode(), payload, "sha256").hex()
+
+
+def check_code(db, scope, digest_column, attempts, digest, message):
+    # Claim a try atomically, including across concurrent API workers.
+    claimed = db.execute(update(User).where(
+        *scope, digest_column.is_not(None), attempts < 5,
+    ).values({attempts: attempts + 1}).returning(digest_column)
+        .execution_options(synchronize_session=False)).scalar_one_or_none()
+    if claimed is None or not hmac.compare_digest(claimed, digest):
+        db.commit()
+        raise HTTPException(422, message)
 
 
 class Registration(BaseModel):
@@ -139,14 +162,14 @@ def authenticate(db: Session, email: str, password: str) -> SessionToken:
 @router.post("/register", response_model=Profile, status_code=201)
 def register(data: Registration, db: Database, tasks: BackgroundTasks):
     should_send_code = is_configured()
-    code = token_urlsafe(24) if should_send_code else None
+    code = new_code() if should_send_code else None
     now = datetime.now(timezone.utc) if should_send_code else None
     user = User(
         name=data.name,
         email=data.email.lower(),
         password_hash=passwords.hash(data.password),
         role="citizen",
-        email_challenge_hash=sha256(code.encode()).hexdigest() if code else None,
+        email_challenge_hash=code_digest("verify", data.email, code) if code else None,
         email_challenge_at=now,
     )
     db.add(user)
@@ -210,13 +233,13 @@ class PasswordResetConfirmation(PasswordResetRequest):
 
 def send_password_reset(email: str) -> None:
     now = datetime.now(timezone.utc)
-    code = token_urlsafe(24)
+    code = new_code()
     with SessionLocal() as db:
         issued = db.execute(update(User).where(
             User.email == email, User.is_active.is_(True), User.email_verified_at.is_not(None),
             User.role != "super_admin",
             or_(User.password_reset_at.is_(None), User.password_reset_at < now - timedelta(minutes=15)),
-        ).values(password_reset_hash=sha256(code.encode()).hexdigest(), password_reset_at=now))
+        ).values(password_reset_hash=code_digest("reset", email, code), password_reset_at=now, reset_attempts=0))
         if issued.rowcount != 1:
             return
         db.commit()
@@ -240,11 +263,10 @@ def confirm_password_reset(data: PasswordResetConfirmation, db: Database):
     match = (
         User.email == data.email.lower(), User.is_active.is_(True), User.email_verified_at.is_not(None),
         User.role != "super_admin",
-        User.password_reset_hash == sha256(data.code.encode()).hexdigest(),
         User.password_reset_at >= now - timedelta(minutes=30),
     )
-    if db.scalar(select(User.id).where(*match)) is None:
-        raise HTTPException(422, "The password reset code is invalid or expired")
+    check_code(db, match, User.password_reset_hash, User.reset_attempts,
+               code_digest("reset", data.email, data.code), "The password reset code is invalid or expired")
     changed = db.execute(update(User).where(*match).values(
         password_hash=passwords.hash(data.password), password_reset_hash=None,
         auth_version=User.auth_version + 1,
@@ -262,12 +284,12 @@ def request_email_challenge(user: CurrentUser, db: Database):
     if not is_configured():
         raise HTTPException(503, "Email verification service is unavailable")
     now = datetime.now(timezone.utc)
-    code = token_urlsafe(24)
+    code = new_code()
     issued = db.execute(update(User).where(
         User.id == user.id, User.email_verified_at.is_(None),
         or_(User.email_challenge_at.is_(None), User.email_challenge_at < now - timedelta(minutes=15)),
     ).values(
-        email_challenge_hash=sha256(code.encode()).hexdigest(), email_challenge_at=now
+        email_challenge_hash=code_digest("verify", user.email, code), email_challenge_at=now, email_attempts=0
     ).execution_options(synchronize_session=False))
     if issued.rowcount != 1:
         db.rollback()
@@ -282,11 +304,13 @@ def request_email_challenge(user: CurrentUser, db: Database):
 @router.post("/email/verify", response_model=Profile)
 def verify_email(data: EmailChallenge, user: CurrentUser, db: Database):
     now = datetime.now(timezone.utc)
-    verified = db.execute(update(User).where(
+    scope = (
         User.id == user.id, User.email_verified_at.is_(None),
         User.email_challenge_at >= now - timedelta(minutes=30),
-        User.email_challenge_hash == sha256(data.code.encode()).hexdigest(),
-    ).values(
+    )
+    check_code(db, scope, User.email_challenge_hash, User.email_attempts,
+               code_digest("verify", user.email, data.code), "The email code is invalid or expired")
+    verified = db.execute(update(User).where(*scope).values(
         email_verified_at=now, email_challenge_hash=None, email_challenge_at=None
     ).execution_options(synchronize_session=False))
     if verified.rowcount != 1:

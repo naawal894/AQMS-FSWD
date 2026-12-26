@@ -57,6 +57,8 @@ class User(Base):
     email_challenge_at = Column(DateTime(timezone=True), nullable=True)
     password_reset_hash = Column(String(64), nullable=True)
     password_reset_at = Column(DateTime(timezone=True), nullable=True)
+    email_attempts = Column(Integer, server_default="0", nullable=False)
+    reset_attempts = Column(Integer, server_default="0", nullable=False)
     auth_version = Column(Integer, nullable=False, server_default="0")
     __table_args__ = (
         CheckConstraint(
