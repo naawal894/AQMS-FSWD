@@ -170,6 +170,13 @@ jobs:
           assert any(row["region_id"] == lahore_region["id"] and row["count"] == 1 for row in fb_summary)
           print("ALL 4 ROLE COMPOSE E2E CHECKS PASSED")
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check sign-in, mobile layout, map zoom and tile failure
+        run: |
+          npm install --no-save --package-lock=false playwright-core@1.66.1
+          node scripts/browser-smoke.cjs
       - name: Show container logs on failure
         if: failure()
         run: |
