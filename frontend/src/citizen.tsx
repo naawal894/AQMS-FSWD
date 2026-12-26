@@ -154,20 +154,6 @@ function MonitoringMap({
   const [expanded, setExpanded] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const selectedSnapshot = cities.find(item => item.city.id === selected);
-  const selectedRegion = regions.find(region => region.id === selectedSnapshot?.city.region_id);
-  const selectedProvinceName = provinces.find(province => province.id === selectedRegion?.province_id)?.name;
-  const isSaved = selectedSnapshot && favorites ? favorites.some(city => city.id === selectedSnapshot.city.id) : undefined;
-
-  useEffect(() => {
-    if (!expanded || selectedSnapshot) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setExpanded(false);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanded, selectedSnapshot]);
-
   const sortedProvinces = useMemo(
     () => provinces.slice().sort((a, b) => a.name.localeCompare(b.name)),
     [provinces]
@@ -183,10 +169,24 @@ function MonitoringMap({
     return true;
   }), [cities, provinceFilter, sourceFilter, regionProvince]);
 
+  const selectedSnapshot = visibleCities.find(item => item.city.id === selected);
+  const selectedRegion = regions.find(region => region.id === selectedSnapshot?.city.region_id);
+  const selectedProvinceName = provinces.find(province => province.id === selectedRegion?.province_id)?.name;
+  const isSaved = selectedSnapshot && favorites ? favorites.some(city => city.id === selectedSnapshot.city.id) : undefined;
+
+  useEffect(() => {
+    if (!expanded || selectedSnapshot) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, selectedSnapshot]);
+
   const measuredCount = visibleCities.filter(item => item.display_kind !== "estimate" && Boolean(item.observation)).length;
   const estimateCount = visibleCities.filter(item => item.display_kind === "estimate").length;
   const selectedProvince = sortedProvinces.find(item => String(item.id) === provinceFilter);
-  const selectedCity = cities.find(item => item.city.id === selected)?.city;
+  const selectedCity = selectedSnapshot?.city;
   const allCities = useMemo(() => cities.map(item => item.city), [cities]);
 
   function handleSearchChoose(id: number) {
@@ -203,6 +203,7 @@ function MonitoringMap({
   }
 
   function handleReset() {
+    if (selected) navigate("/map");
     setProvinceFilter("");
     setSourceFilter("all");
     setResetSignal(value => value + 1);

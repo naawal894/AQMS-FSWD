@@ -3,6 +3,12 @@ import test from "node:test";
 import {groupCityPoints} from "../frontend/src/analytics/map-groups.ts";
 
 const cities = [{id: 1, x: 12, y: 0}, {id: 2, x: 24, y: 0}, {id: 3, x: 40, y: 0}];
+test("large catalogues retain every location exactly once", () => {
+  const points = Array.from({length: 1000}, (_, id) => ({id, x:id % 50, y:Math.floor(id / 50)}));
+  const groups = groupCityPoints(points);
+  assert.deepEqual(groups.flatMap(group => group.ids).sort((a,b)=>a-b), points.map(p=>p.id));
+  assert.equal(groupCityPoints(points, 0).length, points.length);
+});
 test("zoom splits nearby cities without dropping or duplicating IDs", () => {
   const at = scale => groupCityPoints(cities.map(p => ({...p, x:p.x * scale}))).map(g => g.ids);
   assert.deepEqual(at(1), [[1,2,3]]);

@@ -1094,7 +1094,7 @@ function StaffMapSection({
   const measuredCount = visibleCities.filter(item => item.display_kind !== "estimate" && Boolean(item.observation)).length;
   const estimateCount = visibleCities.filter(item => item.display_kind === "estimate").length;
   const selectedProvince = scopedProvinces.find(p => String(p.id) === provinceFilter);
-  const selectedSnapshot = cities.find(item => item.city.id === selectedCityId);
+  const selectedSnapshot = visibleCities.find(item => item.city.id === selectedCityId);
   const selectedRegion = regions.find(r => r.id === selectedSnapshot?.city.region_id);
   const selectedProvinceName = provinces.find(p => p.id === selectedRegion?.province_id)?.name;
 
@@ -1128,6 +1128,10 @@ function StaffMapSection({
           value={selectedCityId ? String(selectedCityId) : ""}
           onChange={event => {
             const id = Number(event.target.value);
+            if (!visibleCities.some(item => item.city.id === id)) {
+              setProvinceFilter("");
+              setSourceFilter("all");
+            }
             onSelectCity(Number.isSafeInteger(id) && id > 0 ? id : undefined);
           }}
         >
