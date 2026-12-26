@@ -66,6 +66,8 @@ def test_branded_message_keeps_copyable_code_and_text_fallback(relay, subject):
     _, smtp = relay
     assert mail.deliver("test@example.org", subject, "Verification\n\n001234\n") == "sent"
     message = smtp.send_message.call_args.args[0]
+    assert str(message["From"]) == "AQMS <alerts@example.com>"
+    assert str(message["Reply-To"]) == "alerts@example.com"
     assert message.get_content_type() == "multipart/alternative"
     assert "001234" in message.get_body(("plain",)).get_content()
     markup = message.get_body(("html",)).get_content()

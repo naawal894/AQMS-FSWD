@@ -1,6 +1,6 @@
 """Self-contained transactional email for clients with or without HTML support."""
 from email.message import EmailMessage
-from email.utils import make_msgid
+from email.utils import formataddr, make_msgid
 from html import escape
 from pathlib import Path
 import re
@@ -10,7 +10,8 @@ ASSETS = Path(__file__).with_name("email_assets")
 
 def compose(sender: str, recipient: str, subject: str, content: str) -> EmailMessage:
     message = EmailMessage()
-    message["From"], message["To"], message["Subject"] = sender, recipient, subject
+    message["From"], message["To"], message["Subject"] = formataddr(("AQMS", sender)), recipient, subject
+    message["Reply-To"] = sender
     message.set_content(content)
     code = re.search(r"(?m)^[0-9]{6}$", content)
     if code and subject in {"Verify your AQMS email", "Reset your AQMS password", "AQMS design preview"}:
@@ -22,7 +23,7 @@ def compose(sender: str, recipient: str, subject: str, content: str) -> EmailMes
                  else "Enter this code in your AQMS profile to confirm your email address.")
         detail = f"""<p style="margin:12px 0 20px">{intro}</p>
         <div dir="ltr" style="background:#ecf2e9;border:1px solid #c9d9cb;border-radius:12px;
-        padding:16px 0 16px 6px;font:bold 32px/1.3 'Courier New',monospace;letter-spacing:6px;color:#083e32">
+        user-select:all;padding:16px 0 16px 6px;font:bold 32px/1.3 'Courier New',monospace;letter-spacing:6px;color:#083e32">
         {code.group()}</div>
         <p style="font-size:14px;margin:16px 0 0">{"Preview only" if preview else "Valid for 30 minutes"} &middot; Never share your code.</p>"""
     else:

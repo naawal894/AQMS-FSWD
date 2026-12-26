@@ -18,3 +18,11 @@ Use the dedicated staging or local AQMS test database. Keep all provider keys in
 5. Create a threshold rule only for that verified test account. Use a controlled staging database and qualifying verified observation to exercise the worker end to end. Confirm the actual inbox receives one alert, then rerun the worker against the same observation and confirm a single send attempt is recorded. Relay acceptance and recipient inbox delivery are separate checks.
 
 Docker equivalents on staging are `docker compose exec worker python -m app.ingest_waqi --city-id <id>` and `docker compose exec api python -m app.mail`. Do not include provider keys, verification codes, or authorization headers in Jira evidence.
+
+
+### Brevo troubleshooting
+
+A successful probe confirms SMTP authentication only. Check the recipient inbox for delivery.
+For SMTP 525 mentioning an unauthorized IP, confirm the outbound IP in Brevo security settings before authorizing a trusted sender host. Keep IP controls enabled.
+Brevo may rewrite a free email domain to a relay address. Use an authenticated sending domain for a stable From address. AQMS sets a display name and an explicit Reply-To.
+The HTML email embeds the logo and Lahore illustration and has a plain-text alternative. Verification and recovery codes are selectable text. The web app reads the clipboard only when the user clicks Paste code. Manual typing and pasting still work without clipboard permission.
