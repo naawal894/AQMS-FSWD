@@ -361,6 +361,44 @@ function RegionalAdvisories({api, cities, revision}: {
 
 const REQUISITION_FILTERS = ["pending", "approved", "denied", "all"] as const;
 
+function DecisionForm({busy, onDecide}: {
+  busy: boolean; onDecide: (decision: "approved" | "denied", reason: string) => Promise<void>;
+}) {
+  const [decision, setDecision] = useState<"approved" | "denied">("approved");
+  const [reason, setReason] = useState("");
+  const [confirmedFinal, setConfirmedFinal] = useState(false);
+  return (
+    <form onSubmitCapture={validateForm} onSubmit={e => {
+      e.preventDefault();
+      if (!confirmedFinal || busy || !reason.trim()) return;
+      setConfirmedFinal(false);
+      void onDecide(decision, reason);
+    }} className="staff-divider-form">
+      <h3>Record one-time decision</h3>
+      <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
+        <label>
+          <input type="radio" name="decision" checked={decision === "approved"} disabled={busy} onChange={() => { setConfirmedFinal(false); setDecision("approved"); }} />
+          Approve requisition
+        </label>
+        <label>
+          <input type="radio" name="decision" checked={decision === "denied"} disabled={busy} onChange={() => { setConfirmedFinal(false); setDecision("denied"); }} />
+          Deny requisition
+        </label>
+      </div>
+      <label>Decision reason (required)
+        <textarea value={reason} disabled={busy} onChange={e => { setConfirmedFinal(false); setReason(e.target.value); }} required maxLength={4000} />
+      </label>
+      <label style={{display: "flex", alignItems: "center", gap: 8, minHeight: 40}}>
+        <input type="checkbox" disabled={busy} checked={confirmedFinal} onChange={e => setConfirmedFinal(e.target.checked)} required />
+        I confirm this {decision === "approved" ? "approval" : "denial"} is final and auditable.
+      </label>
+      <button disabled={busy || !confirmedFinal || !reason.trim()}>
+        {busy ? "Recording…" : decision === "approved" ? "Approve requisition" : "Deny requisition"}
+      </button>
+    </form>
+  );
+}
+
 function RequisitionsSection({api, role, regions, revision}: {
   api: RequestApi; role: string; regions: Region[]; revision: number;
 }) {
@@ -373,9 +411,6 @@ function RequisitionsSection({api, role, regions, revision}: {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [decision, setDecision] = useState<"approved" | "denied">("approved");
-  const [reason, setReason] = useState("");
-  const [confirmedFinal, setConfirmedFinal] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
 
   const fetchPage = useCallback(async (signal?: AbortSignal, beforeId?: number) => {
@@ -444,23 +479,19 @@ function RequisitionsSection({api, role, regions, revision}: {
     }
   }
 
-  async function submitDecision(event: FormEvent, reqId: number) {
-    event.preventDefault();
-    if (!confirmedFinal || busy) return;
+  async function submitDecision(reqId: number, decision: "approved" | "denied", reason: string) {
+    if (busy || loading || reqId !== selectedId) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const updated = await api<RequisitionRecord>(`/requisitions/${reqId}/decision`, {
         method: "PATCH",
         body: JSON.stringify({status: decision, reason: reason.trim()}),
       });
-      setReason("");
-      setConfirmedFinal(false);
       setNotice(`Requisition #${updated.id} ${updated.status}.`);
       setReloadToken(v => v + 1);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError("This requisition was already decided. Reloaded the saved outcome.");
-        setConfirmedFinal(false);
         setReloadToken(v => v + 1);
       } else {
         setError(err instanceof Error ? err.message : "Couldn’t record decision.");
@@ -503,7 +534,12 @@ function RequisitionsSection({api, role, regions, revision}: {
         <div className="citizen-section-heading">
           <h2>{role === "super_admin" ? "Requisition review queue" : "Resource requisitions"}</h2>
           <label className="citizen-range">Status
-            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <select value={statusFilter} disabled={busy} onChange={e => {
+              setSelectedId(null);
+              setItems([]);
+              setHasMore(false);
+              setStatusFilter(e.target.value);
+            }}>
               <option value="pending">Pending</option>
               <option value="approved">Approved</option>
               <option value="denied">Denied</option>
@@ -534,10 +570,7 @@ function RequisitionsSection({api, role, regions, revision}: {
                 <td className="num">{req.quantity}</td>
                 <td><StatusBadge status={req.status} /></td>
                 <td>
-                  <button type="button" className="secondary" onClick={() => {
-                    setSelectedId(req.id);
-                    setConfirmedFinal(false);
-                  }}>View</button>
+                  <button type="button" className="secondary" disabled={busy || loading} onClick={() => setSelectedId(req.id)}>View</button>
                 </td>
               </tr>)}
             </tbody>
@@ -568,30 +601,9 @@ function RequisitionsSection({api, role, regions, revision}: {
               {selected.admin_remark}
             </p>
           </>}
-          {role === "super_admin" && selected.status === "pending" && (
-            <form onSubmitCapture={validateForm} onSubmit={e => void submitDecision(e, selected.id)} className="staff-divider-form">
-              <h3>Record one-time decision</h3>
-              <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
-                <label>
-                  <input type="radio" name="decision" checked={decision === "approved"} onChange={() => setDecision("approved")} />
-                  Approve requisition
-                </label>
-                <label>
-                  <input type="radio" name="decision" checked={decision === "denied"} onChange={() => setDecision("denied")} />
-                  Deny requisition
-                </label>
-              </div>
-              <label>Decision reason (required)
-                <textarea value={reason} onChange={e => setReason(e.target.value)} required maxLength={4000} />
-              </label>
-              <label style={{display: "flex", alignItems: "center", gap: 8, minHeight: 40}}>
-                <input type="checkbox" checked={confirmedFinal} onChange={e => setConfirmedFinal(e.target.checked)} required />
-                I confirm this {decision === "approved" ? "approval" : "denial"} is final and auditable.
-              </label>
-              <button disabled={busy || !confirmedFinal || !reason.trim()}>
-                {busy ? "Recording…" : decision === "approved" ? "Approve requisition" : "Deny requisition"}
-              </button>
-            </form>
+          {role === "super_admin" && !loading && selected.status === "pending" && (
+            <DecisionForm key={selected.id} busy={busy}
+              onDecide={(decision, reason) => submitDecision(selected.id, decision, reason)} />
           )}
         </>}
       </section>
