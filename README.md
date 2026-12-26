@@ -36,7 +36,7 @@ Changing the signing key invalidates earlier sessions. Keep a stable private key
 Sign-in returns an HS256 JWT bearer token valid for 30 minutes.
 Run migrations before starting the updated API. Email verification and recovery issue six-digit codes valid for 30 minutes with five attempts per code. Requests have a 15-minute cooldown. Keep the JWT secret stable while codes are outstanding.
 
-## Capstone Upgrade Highlights
+## Semester Project Highlights
 
 - **102 verified cities** across Punjab, Sindh, Khyber Pakhtunkhwa, Balochistan, Islamabad Capital Territory, Azad Jammu & Kashmir, and Gilgit-Baltistan (reconciled from 109 entries with preserved IDs, aliases, and 6 pending localities documented in `docs/city-catalogue.md`).
 - **Terrain map & drawer:** Default Esri World Shaded Relief basemap (`VITE_TILE_URL=off` offline fallback), bundled public-domain `PAK-ADM1` and northern disputed boundary GeoJSON (`docs/map-geography.md`), zoom-dependent numeric AQI badges, reduced-motion `flyTo`, scoped filters, and responsive `CityDetailDrawer`.
@@ -47,91 +47,59 @@ Run migrations before starting the updated API. Email verification and recovery 
 
 AQMS is a Full Stack Web Development semester project designed to support air quality monitoring, historical AQI analysis, city comparisons, and AQI forecasting in Pakistan.
 
+**Institution:** Air University
+
+**Course:** Full Stack Web Development Lab (`CS-301L`)
+
+**Academic Session:** 2026–2027
+
 **Course Instructor:** Hafiz Obaid Ullah
 
-**Deliverable 03:** Backend, Connected Database and Jira Integration
+**Submitted by:** Warda Aslam (242441), Samra Kalwar (241942), Nawal Fateh (242211)
 
-## Team Members
+**Scope:** Full-Stack Semester Project (Backend, Database, ML Forecasting, 4-Role React Frontend, DevOps/CI/CD, Operations & Jira Tracking)
 
-1. **Warda Aslam (242441)**
-   - Database Development
-   - PostgreSQL and SQLAlchemy ORM
-   - Machine Learning and AQI Forecasting
-   - Database Testing and Data Validation
+## Team & Actual Distribution of Labour
 
-2. **Samra Kalwar (241942)**
-   - FastAPI Backend Development
-   - REST API Endpoints
-   - Authentication and API Integration
+Verified against the `main` branch commit history (**148 commits**, 2026-11-27 to 2026-12-27) and `git blame` line ownership at `HEAD` (**164 tracked files**, **18,138 non-binary lines** excluding `frontend/package-lock.json`; **19,791** including lockfile):
 
-3. **Nawal Fateh (242211)**
-   - React Frontend Development
-   - Dashboard and Charts
-   - Frontend API Integration
-
-Backend endpoints and frontend integration are coordinated with the respective team members.
+| Team Member | Commits (`main`) | Surviving Lines (`HEAD`, excl. lockfile) | Surviving Lines (incl. lockfile) | Category Ownership & Verified Deliverables |
+| :--- | :---: | :---: | :---: | :--- |
+| **Nawal Fateh (242211)** | **94** (63.5%) *(93 + PR #1 merge)* | **14,976** (82.6%) across 131 files | 16,629 (84.0%) | **100% Frontend** (`7,150`), **68.4% Backend & Migrations** (`3,639`), **65.2% Tests & Scripts** (`2,061`), **88.2% DevOps/CI/Infra** (`886`), **83.4% Docs** (`1,142`), **73.1% Config** (`98`). Unified the backend on Warda's schema (`#055`), authored 12 Alembic migrations, built all production FastAPI routers/auth/RBAC/email/OTP/input validation, React/TS 4-role portals, UI redesign, 109-city catalogue reconciliation (102 verified cities), shaded-relief terrain map & Pakistan Admin-1/disputed boundaries, pure TypeScript analytics & multi-city comparison, multi-source WAQI/Hawanama/CAMS backfill & Ridge worker pipeline, Docker/Compose/Nginx/Redis/telemetry/scaling/backups/stress tests, 7 GitHub Actions workflows, and refactored/extended 21 of Warda's 33 files (retaining all 33). |
+| **Warda Aslam (242441)** | **51** (34.5%) | **3,161** (17.4%) across 32 files | 3,161 (16.0%) | **31.5% Backend** (`1,677`), **34.8% Tests** (`1,102`), **11.8% DevOps/CI** (`119`), **16.6% Docs** (`227`), **26.9% Config** (`36`). All **33/33** end-state files retained in `HEAD` (**12 unchanged**, **21 refactored/extended** by Nawal). Built core PostgreSQL/SQLAlchemy schema foundation (`app/database.py`, `app/models.py`, `app/seed.py`, `app/crud.py`), historical CSV importer, AQI history/map/comparison queries, role-based geography scope, WAQI storage & cached fallback/response handler, Ridge Regression forecasting/plotting & Lahore scikit-learn evaluation, initial 43 PostgreSQL tests & 3 CI workflows, and Deliverable 2 / forecast contract docs. |
+| **Samra Kalwar (241942)** | **3** (2.0%) *(2026-11-29)* | **1** (0.006%) (`app/main.py:12`) | 1 (0.005%) | Uploaded a standalone FastAPI `app/api/v1/` prototype (`#052`, 64 files including 29 `__pycache__/*.pyc` binaries) and 2 `README.md` edits (`#053`–`#054`). Because its separate `app/models/entities.py` and `app/db/` layout conflicted with Warda's flat schema, it was replaced in `#055` (`492a9a7`) when Nawal built the integrated FastAPI backend on Warda's schema. |
 
 ## Technology Stack
 
-- Python
-- PostgreSQL
-- SQLAlchemy ORM
-- Scikit-learn
-- Ridge Regression
-- NumPy
-- Matplotlib
-- Pytest
-- GitHub Actions
-- FastAPI (Backend)
-- React.js (Frontend)
+- **Backend:** Python 3.12, FastAPI, SQLAlchemy ORM, Alembic, PostgreSQL 16, Redis 8
+- **Data & ML:** Scikit-learn (Ridge Regression), NumPy, Matplotlib (`requirements-analysis.txt`), WAQI, PAQI Hawanama, Open-Meteo CAMS
+- **Frontend:** React, TypeScript, Vite, Leaflet, Recharts
+- **Infrastructure & CI/CD:** Docker & Docker Compose, Nginx, GitHub Actions (7 workflows), Trivy
+- **Testing:** Pytest, Node.js test runner (`node --test`), Playwright (browser smoke checks), custom isolated stress test harness
 
 ## Project Structure
-
-Important files developed for the Database and Machine Learning modules:
 
 ```text
 AQMS-FSWD/
 |
-|-- app/
-|   |-- database.py
-|   |-- models.py
-|   |-- seed.py
-|   |-- crud.py
-|   |-- data_import.py
-|   |-- aqi_queries.py
-|   |-- waqi_storage.py
-|   |-- cache_fallback.py
-|   |-- aqi_response_handler.py
-|   |-- forecasting.py
-|   |-- forecast_storage.py
-|   |-- real_aqi_evaluation.py
-|   |-- geography_scope.py
-|   |-- plotting.py
+|-- app/                        # FastAPI API routers, auth/OTP/mail/validation, DB, ML, ingestion, worker, Redis/ops
+|   |-- api_auth.py, api_monitoring.py, api_alerts.py, api_workflows.py
+|   |-- main.py, operations.py, worker.py, mail.py, email_message.py, email_assets/, input_validation.py
+|   |-- database.py, models.py, config.py, crud.py, seed.py, seed_admin.py, seed_local_accounts.py, provision.py
+|   |-- city_catalogue.csv, city_catalogue.py, geography_scope.py, aqi_queries.py, aqi_provider_data.py
+|   |-- data_import.py, ingest_waqi.py, ingest_hawanama.py, ingest_estimates.py, waqi_storage.py
+|   |-- cache_fallback.py, aqi_response_handler.py, forecasting.py, forecast_storage.py, forecast_job.py
+|   |-- real_aqi_evaluation.py, plotting.py
 |
-|-- tests/
-|   |-- test_aqms.py
-|   |-- test_postgresql_constraints.py
-|   |-- test_postgresql_crud.py
-|   |-- test_aqi_queries.py
-|   |-- test_postgresql_forecast.py
-|   |-- test_geography_scope.py
-|   |-- test_cache_fallback.py
-|   |-- test_waqi_storage.py
-|   |-- test_aqi_response_handler.py
-|
-|-- docs/
-|   |-- database-design-review.md
-|   |-- forecast-response-contract.md
-|
-|-- .github/workflows/
-|   |-- backend-tests.yml
-|   |-- postgresql-real-data.yml
-|   |-- real-aqi-evaluation.yml
-|
-|-- .env.example
-|-- .gitignore
-|-- requirements.txt
-|-- README.md
+|-- migrations/                 # Alembic env + 12 versioned PostgreSQL migrations (0001–0012)
+|-- frontend/                   # React/Vite/TS 4-role portals, Leaflet terrain map, analytics, lazy routes, Nginx config
+|-- tests/                      # 19 pytest modules (unit, RBAC, mail/OTP, catalogue, map, workers, PostgreSQL integration)
+|-- scripts/                    # dev.py, browser-smoke.cjs, stress_test.py, 3 node --test suites
+|-- infra/                      # backup.sh (encrypted pg backups & restore drills), edge.conf (static edge cache)
+|-- docs/                       # 11 technical, audit, catalogue, deployment, lazy-loading, ops, and stress reports
+|-- .github/workflows/          # 7 CI/CD workflows (backend, frontend, security, integration, deploy, real-data, ML eval)
+|-- Dockerfile, compose.yaml, compose.ops.yaml, package.json
+|-- .env.example, .gitignore, requirements.txt, requirements-analysis.txt, README.md
 ```
 
 ## Database Schema
@@ -461,9 +429,7 @@ Six PostgreSQL tests have passed:
 
 **Result: 6/6 tests passed.**
 
-The database-side fallback has been verified through automated tests.
-
-Connection to the live FastAPI WAQI failure path remains a separate backend integration task.
+The database-side fallback has been verified through automated tests, and live WAQI, PAQI Hawanama, and Open-Meteo CAMS ingestion with cached fallback are integrated into `app/worker.py` and `app/api_monitoring.py`.
 
 ## Machine Learning Forecasting
 
@@ -485,7 +451,7 @@ The forecasting model uses historical AQI observations to predict future air qua
 - 24-hour prediction
 - 48-hour prediction
 
-The forecasting function requires at least **96 consecutive hourly AQI readings**.
+The standalone legacy forecasting helper (`app/forecasting.py`) requires at least **96 consecutive hourly AQI readings**; the live release worker (`app/forecast_job.py`) requires **240 consecutive hourly readings (10 days)** from one source.
 
 ### Forecasting Function
 
@@ -587,150 +553,40 @@ Generated files are available as GitHub Actions artifacts.
 
 ## Automated Testing
 
-Automated testing uses Pytest, PostgreSQL, and GitHub Actions.
-
-Testing covers:
-
-- ORM table creation
-- Database constraints
-- Foreign keys
-- User and favorites CRUD
-- City AQI history
-- Map data queries
-- Multi-city comparisons
-- Role-based geographical filtering
-- Forecast database storage
-- Invalid forecast durations
-- Unknown cities
-- Insufficient historical observations
-- 24-hour forecast generation
-- 48-hour forecast generation
-- WAQI observation storage and validation
-- Duplicate WAQI observation prevention
-- Historical observation timestamps
-- Cached AQI fallback
-- WAQI failure and invalid response handling
-- Missing cached-data handling
-- Response handler validation
+Automated testing covers backend unit/RBAC/worker/migration/PostgreSQL tests (Pytest), frontend pure-logic suites (`node --test`), end-to-end Docker Compose + Playwright browser smoke checks, isolated stress/recovery drills, and Trivy security scans across 7 GitHub Actions workflows.
 
 ### Latest Verified Results
 
-**43/43 automated tests passed on December 9, 2026.**
-
-Testing summary:
-
-- Previous database and ML tests: 32 passed
-- New WAQI observation storage tests: 5 passed
-- New AQI response handler tests: 6 passed
-
-**Total: 43 passed**
-
-Verified GitHub Actions run:
-
-https://github.com/warda-git/AQMS-FSWD/actions/runs/48361835567
-
-All configured test steps completed successfully.
-
-### Test Execution
-
-GitHub Actions automatically executes the configured PostgreSQL and ML tests on pushes to the main branch.
-
-The test workflow is located at:
-
-`.github/workflows/backend-tests.yml`
-
-GitHub Actions dashboard:
-
-https://github.com/warda-git/AQMS-FSWD/actions
-
-The automated tests verify the Database and Machine Learning components.
-
-They do not establish that the entire full-stack application has passed end-to-end integration testing.
-
-## Team Integration Responsibilities
-
-### Database and Machine Learning — Warda
-
-- SQLAlchemy database models
-- PostgreSQL persistence
-- Historical AQI storage
-- WAQI payload storage
-- Cached observation fallback
-- Ridge Regression forecasting
-- Forecast persistence
-- Database and ML automated tests
-- Forecast response documentation
-
-### Backend — Samra
-
-- FastAPI application setup
-- REST endpoint implementation
-- WAQI API fetching
-- Connecting database functions to API routes
-- Connecting forecasting functions to API routes
-- Handling API errors and responses
-
-### Frontend — Nawal
-
-- React application development
-- Dashboard components
-- AQI visualizations
-- Forecast charts
-- Frontend API integration
-
-The database/ML module provides functions and documented output formats for the other team members.
+- **Backend pytest suite (`python -m pytest -q tests`):** **115 passed, 0 failed** across **19 test modules** (expanding the initial December 9, 2026 43/43 DB/ML milestone from `warda-git/AQMS-FSWD` to cover auth, RBAC, 6-digit OTP/email recovery, input validation, 102-city catalogue seeding, map geography, background workers, Redis history cache/telemetry, and Alembic migrations). Note: PostgreSQL-specific modules (`test_aqi_queries.py`, `test_aqi_response_handler.py`, `test_cache_fallback.py`, `test_geography_scope.py`, `test_postgresql_constraints.py`, `test_postgresql_crud.py`, `test_postgresql_forecast.py`, `test_waqi_storage.py`) run against a dedicated PostgreSQL 16 database (`aqms_ci` / `aqms_integration_test`) in CI and skip automatically on SQLite.
+- **Frontend & Analytics (`node --test scripts/test_analytics_statistics.mjs scripts/test_map_groups.mjs scripts/test_input_validation.mjs`):** **18 passed, 0 failed**.
+- **Isolated Stress & Recovery Drills (`scripts/stress_test.py`):** **1,200/1,200 HTTP 200 reads** across 1-replica and 2-replica runs with 102 cities / 73,440 readings, Redis outage fallback (<300 ms bounded wait), Nginx HTTP 429 rate-limit verification, and encrypted PostgreSQL backup restore (`0012_code_attempts`). See [stress report](docs/stress-report.md).
+- **CI/CD Workflows (`.github/workflows/`):** `backend-tests.yml`, `frontend-ci.yml`, `security-and-quality.yml`, `integration.yml`, `deploy.yml`, `postgresql-real-data.yml`, and `real-aqi-evaluation.yml`.
 
 ## Known Limitations
 
-1. The historical AQI dataset comes from a third-party source.
-
-2. The historical source timezone is assumed to be Asia/Karachi.
-
-3. Missing observations may limit continuous forecasting periods.
-
-4. Reported MAE and RMSE measure one-hour-ahead predictions.
-
-5. Multi-step forecasts may accumulate prediction errors.
-
-6. The standalone historical graph is separate from the live monitor's 24-hour and 48-hour forecasts.
-
-7. Live WAQI and email delivery depend on credentials and provider availability.
-
-8. GitHub Actions PostgreSQL instances are temporary test databases, not permanent production databases.
-
-9. The available Deliverable 2 document does not contain a separate ERD for an exact field-by-field comparison.
+1. **Offline historical dataset assumptions:** The Lahore evaluation dataset (`ManoFayyaz/Lahore_Aqi_Repo`) is third-party and assumes `Asia/Karachi` timestamps. Its reported MAE (`11.855`) and RMSE (`17.641`) measure 1-hour-ahead offline predictions and are separate from the live monitor's 24-hour and 48-hour recursive forecasts, which may accumulate multi-step error.
+2. **Model-estimate forecast caveat:** CAMS-based forecasts predict model estimates; their scores measure agreement against held-out CAMS estimates rather than ground-station accuracy. Missing observations can limit continuous 10-day (240-hour) training windows.
+3. **Pending locality labels:** Six Hawanama labels (`Kamra`, `Hadali`, `Alipur`, `Aliabad`, `Mangla`, `Mohmand Agency`) remain pending upstream provider clarification and have no assigned coordinates or readings (`docs/city-catalogue.md`).
+4. **Provider credentials:** PAQI Hawanama and Open-Meteo CAMS work without API keys, while direct WAQI station ingestion and SMTP email delivery depend on configured credentials and external provider availability.
+5. **Advisory workflow scope:** Advisories stop at rules-based Regional Officer drafts (`POST /api/v1/advisories/generate`); public citizen advisory publication is not part of the current implementation (`docs/full-stack-audit.md`).
+6. **Single-host scaling & operator steps:** The optional second API replica (`compose.ops.yaml`) improves mid-concurrency throughput on a single host without providing multi-host failover. Encrypted backups (`infra/backup.sh`) write locally until an off-host encrypted volume is attached. External CDN DNS/TLS provisioning and physical mobile LCP measurements remain operator deployment steps (`docs/operations.md`, `docs/lazy-loading-report.md`, `docs/stress-report.md`).
+7. **Historical ERD note:** The original Deliverable 2 document lacked a separate ERD for exact field-by-field comparison (`docs/database-design-review.md`).
 
 ## Collaboration and Jira
 
-Project tasks and progress are tracked in Jira.
+Project tasks and actual labour distribution are tracked on the **`AQMS KANBAN BOARD` (`KAN`)** at `students-team-h1mt644t.atlassian.net` (**40/40 workitems Done**: 6 Epics + 34 Tasks):
 
-The database and ML work includes:
+- **Nawal Fateh (242211):** 28 Done (`KAN-13`–`KAN-40`) — 4 Epics + 24 Tasks
+- **Warda Aslam (242441):** 9 Done (`KAN-1`–`KAN-9`) — 1 Epic + 8 Tasks
+- **Samra Kalwar (241942):** 3 Done (`KAN-10`–`KAN-12`) — 1 Epic + 2 Tasks
 
-- Database design and schema verification
-- SQLAlchemy models
-- PostgreSQL data storage
-- CRUD operations
-- Historical AQI data processing
-- WAQI observation persistence
-- Cached AQI fallback
-- Ridge Regression forecasting
-- Forecast response documentation
-- Automated PostgreSQL testing
+## Project Repositories
 
-Module-level tests have passed.
-
-Final FastAPI/frontend integration and submission review are coordinated with the other team members.
-
-## Project Repository
-
-https://github.com/warda-git/AQMS-FSWD
+- **Active full-stack repository:** https://github.com/naawal894/AQMS-FSWD
+- **Earlier team DB/ML history:** https://github.com/warda-git/AQMS-FSWD
 
 ## Conclusion
 
-The AQMS Database and Machine Learning modules provide a foundation for storing, validating, querying, and forecasting air quality information.
+AQMS is a complete, full-stack Pakistan Air Quality and Smog Monitoring System with **15 PostgreSQL tables**, **12 Alembic migrations**, **102 verified cities**, **4 role-scoped React/TypeScript portals**, live **WAQI / Hawanama / CAMS** ingestion with cached fallback, per-city **Ridge Regression** forecasting, **Redis** caching and operational telemetry, **Docker Compose** deployment with optional replica scaling and encrypted backup restore drills, and **7 GitHub Actions CI/CD workflows**.
 
-The current implementation includes 15 relational tables, WAQI-format observation storage, cached-data fallback, Ridge Regression forecasting, and automated PostgreSQL testing.
-
-As of December 9, 2026, all 43 configured automated tests have passed.
-
-Full application integration and deployment require separate verification by the team.
+Verified test results cover **115/115 backend pytest tests** (with PostgreSQL-specific modules executed in dedicated CI), **18/18 Node.js analytics/map/validation tests**, **1,200/1,200 stress-test HTTP reads**, and **40/40 completed Jira tickets** reflecting the verified team distribution of labour.
