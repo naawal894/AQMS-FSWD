@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from sqlalchemy import and_, func, or_, select
 
 from app import operations
@@ -193,10 +193,11 @@ def history(
         cached = operations.shared(lambda r: r.get(key))
         if cached:
             try:
-                rows = history_rows.validate_json(cached)
-                response.headers["X-AQMS-Cache"] = "HIT"
-                return [row for row in rows if end - timedelta(hours=hours) <= utc_timestamp(row.recorded_at) <= end]
-            except ValidationError:
+                valid_until, payload = cached.split("|", 1)
+                if float(valid_until) > end.timestamp():
+                    return Response(content=payload, media_type="application/json",
+                                    headers={"X-AQMS-Cache": "HIT"})
+            except ValueError:
                 pass
     rows = db.scalars(
         select(AQIReading)
@@ -210,8 +211,12 @@ def history(
     ).all()
     if rows and key:
         payload = history_rows.dump_json(history_rows.validate_python(rows))
-        if operations.shared(lambda r: r.set(key, payload, ex=45)):
-            response.headers["X-AQMS-Cache"] = "MISS"
+        # Expire no later than the oldest row leaves the requested rolling window.
+        cutoff = utc_timestamp(rows[0].recorded_at) + timedelta(hours=hours)
+        value = str(cutoff.timestamp()).encode() + b"|" + payload
+        if operations.shared(lambda r: r.set(key, value, ex=45)):
+            return Response(content=payload, media_type="application/json",
+                            headers={"X-AQMS-Cache": "MISS"})
     return rows
 
 

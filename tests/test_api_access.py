@@ -445,7 +445,7 @@ def test_history_cache_authorizes_before_read_and_falls_back(api, monkeypatch):
             return values.get(key)
 
         def set(self, key, value, ex):
-            values[key] = value
+            values[key] = value.decode()
             return True
 
         def pipeline(self):

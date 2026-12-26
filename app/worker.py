@@ -15,7 +15,7 @@ from app.database import SessionLocal
 from app.forecast_job import publish_forecasts
 from app.ingest_estimates import backfill_cams_history, ingest_estimates
 from app.ingest_hawanama import ingest_hawanama
-from app.ingest_waqi import ingest
+from app.ingest_waqi import WAQIConfigurationError, ingest
 from app.mail import deliver
 from app.models import AlertHistory, AlertRule, AQIReading, City, User
 
@@ -101,6 +101,11 @@ def run_cycle(*, alerts: bool):
         stages.append(("alerts", process_alerts))
     results = {}
     for name, stage in stages:
+        option = {"Hawanama": "AQMS_HAWANAMA", "CAMS current": "AQMS_MODEL_ESTIMATES",
+                  "CAMS history": "AQMS_MODEL_ESTIMATES"}.get(name)
+        if option and getenv(option, "true").strip().lower() in {"0", "false", "no"}:
+            results[name] = "disabled"
+            continue
         try:
             missing = stage()
             results[name] = "partial" if missing else "ok"
@@ -108,6 +113,9 @@ def run_cycle(*, alerts: bool):
                 operations.shared(lambda r: r.set("history-version", str(time.time_ns())))
             if missing:
                 logger.warning("%s incomplete for %s locations", name, missing)
+        except WAQIConfigurationError:
+            results[name] = "unconfigured"
+            logger.warning("WAQI token or station configuration unavailable")
         except Exception as exc:
             results[name] = "failed"
             # Provider errors can contain credential-bearing URLs.

@@ -1,10 +1,11 @@
 """Short-lived monitoring cache and operational counters. No credentials or request bodies."""
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from datetime import datetime, timezone
 from functools import lru_cache
 from math import ceil
 from os import getenv
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic, time
 import json
 
@@ -15,6 +16,9 @@ from redis.retry import Retry
 _recent = deque(maxlen=1000)
 _lock = Lock()
 _retry_at = 0.0
+# Socket deadlines exclude DNS. Bound both wall time and outstanding lookups.
+_io = ThreadPoolExecutor(max_workers=8, thread_name_prefix="operations")
+_slots = BoundedSemaphore(8)
 
 
 @lru_cache(maxsize=1)
@@ -31,8 +35,12 @@ def shared(action, default=None):
         return default
     try:
         store = client()
-        return action(store) if store else default
-    except RedisError:
+        if store is None or not _slots.acquire(blocking=False):
+            return default
+        future = _io.submit(action, store)
+        future.add_done_callback(lambda _: _slots.release())
+        return future.result(timeout=.25)
+    except (RedisError, TimeoutError):
         _retry_at = monotonic() + 5
         return default
 
