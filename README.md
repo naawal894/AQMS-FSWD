@@ -4,6 +4,14 @@ This repository continues the team's work from [warda-git/AQMS-FSWD](https://git
 
 Full-stack Air Quality and Smog Monitoring System for Pakistan featuring a FastAPI REST service, 15-table PostgreSQL schema with 12 Alembic migrations, four role-scoped React civic portals (`Citizen`, `Regional Officer`, `Provincial Admin`, `Super Admin`), background WAQI/Hawanama/CAMS ingestion and alert/forecast worker, Docker Compose deployment stack, and automated GitHub Actions CI/CD pipelines. See [PostgreSQL and Docker deployment](docs/docker-deployment.md), [WAQI and SMTP staging checks](docs/integration-checks.md), [city catalogue reconciliation](docs/city-catalogue.md), and [map geography provenance](docs/map-geography.md).
 
+## Infrastructure and demo evidence
+
+- [Operations dashboard, Redis, encrypted backups and optional replica setup](docs/operations.md)
+- [Lazy loading and delivery measurements](docs/lazy-loading-report.md)
+- [Reproducible stress test and recovery results](docs/stress-report.md)
+
+The root development command works without Redis. Docker Compose starts a private Redis service for shared history caching, account budgets and worker telemetry. To see those features, use the Compose instructions and open **Operations** as a Super Admin.
+
 ## Run the submission locally
 
 Use Python 3.12 and Node.js 24. Open PowerShell in the extracted project directory.

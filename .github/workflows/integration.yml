@@ -232,5 +232,6 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
+            VITE_ASSET_ORIGIN=${{ vars.VITE_ASSET_ORIGIN }}
             VITE_TILE_URL=${{ vars.VITE_TILE_URL }}
             VITE_TILE_ATTRIBUTION=${{ vars.VITE_TILE_ATTRIBUTION }}
