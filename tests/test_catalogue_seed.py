@@ -34,7 +34,7 @@ def test_catalogue_seed_keeps_original_ids_and_related_records(monkeypatch):
         first_import = city_ids(db)
     seed.seed_database()
     with sessions() as db:
-        assert len(first_import) == 101
+        assert len(first_import) == 102
         assert city_ids(db) == first_import
         assert {name: first_import[name] for name in original} == original
         assert db.get(City, original["Lahore"]).waqi_station_id == "11765"

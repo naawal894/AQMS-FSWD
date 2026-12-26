@@ -128,7 +128,7 @@ def test_catalogue_metadata_and_new_city_follow_geographic_scope(api):
     citizen_id, headers = register_and_login(client, "directory@example.com")
     metadata = client.get("/api/v1/catalogue", headers=headers).json()
     assert metadata["aliases"]["4"] == ["Vihari"]
-    assert len(metadata["pending"]) == 7
+    assert len(metadata["pending"]) == 6
     assert all(set(row) == {"provider_id", "name", "province", "reason"} for row in metadata["pending"])
 
     assert client.get("/api/v1/cities/1/pipeline", headers=headers).status_code == 403

@@ -5,9 +5,9 @@ The [catalogue inventory](../app/city_catalogue.csv) accounts for the 108 Pakist
 | Disposition | Entries | Treatment |
 | --- | ---: | --- |
 | Retained | 8 | Keep existing names, coordinates, IDs and relationships. Seven have exact Hawanama identities. |
-| Verified | 93 | Add the locality under its reviewed administrative region. Use its documented Hawanama identity and locality point. |
+| Verified | 94 | Add the locality under its reviewed administrative region. Use its documented Hawanama identity and locality point. |
 | Alias | 1 | Vihari shares the Vehari locality. Use Vehari's feed and expose Vihari in directory search. |
-| Pending | 7 | Keep the feed label and reason for review. Assign no point, city ID or readings. |
+| Pending | 6 | Keep the feed label and reason for review. Assign no point, city ID or readings. |
 
 ## Sources and matching
 
@@ -18,3 +18,9 @@ The [catalogue inventory](../app/city_catalogue.csv) accounts for the 108 Pakist
 - [Vehari and Vihari](https://www.geonames.org/1162813/vihari.html) resolve to one locality. [Baffa](https://www.geonames.org/1184020/baffa.html) is a separate town in Mansehra District, while Mansehra retains its original database row. Review the CSV notes for unresolved names.
 
 Run `python -m app.seed` after migrations to add the verified catalogue. Repeating the seed reuses rows under their reviewed parents. If a matching name or known alias is already present under a different identity in the same province, the seed rolls back and reports the conflict for review.
+
+## Follow-up on ambiguous locations
+
+[Hawanama Sahiwal](https://hawanama-dashboard.web.app/city/sahiwal/) identifies a city point at 30.67545 N, 73.0909 E. Its [Sahiwal Station](https://hawanama-dashboard.web.app/station/6eed2e1b3a06ef6a/), [Arra Tulla Road](https://hawanama-dashboard.web.app/station/7b0afe37f5a355a8/) and [college](https://hawanama-dashboard.web.app/station/a0b02c48827a7164/) corroborate the Sahiwal Division location. The catalogue uses the published aggregate point.
+
+Six entries still need direct provider clarification. [Kamra](https://hawanama-dashboard.web.app/city/kamra/) lists a Kotli Sattian school. [Hadali](https://hawanama-dashboard.web.app/city/hadali/) lists Suchetgarh, RS Pura. [Alipur](https://hawanama-dashboard.web.app/city/alipur/) mixes cross-border locations. [Aliabad](https://hawanama-dashboard.web.app/city/aliabad/), [Mangla](https://hawanama-dashboard.web.app/city/mangla/) and [Mohmand Agency](https://hawanama-dashboard.web.app/city/mohmand-agency/) lack an unambiguous matching point. These labels remain searchable for national roles without assigning unverified readings.

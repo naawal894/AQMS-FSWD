@@ -88,7 +88,7 @@ provider_id,provider_name,provider_slug,provider_state,status,city,province,regi
 30,Rawalpindi,rawalpindi,Punjab,retained,Rawalpindi,Punjab,Rawalpindi Division,Rawalpindi,,,1166993,
 31,Rojhan,rojhan,Punjab,verified,Rojhan,Punjab,Dera Ghazi Khan Division,Rajanpur,28.68735,69.9535,1166819,
 248082,Saddiqabad,saddiqabad,Punjab,verified,Saddiqabad,Punjab,Bahawalpur Division,Rahim Yar Khan,28.3091,70.12652,1166652,
-5137,Sahiwal,sahiwal,Punjab,pending,,Punjab,,,,,,Sahiwal city and Sahiwal in Sargodha District share the Punjab feed name.
+5137,Sahiwal,sahiwal,Punjab,verified,Sahiwal,Punjab,Sahiwal Division,Sahiwal,30.67545,73.0909,,Hawanama city page aggregate in Sahiwal District verified against three monitor locations.
 194,Sambrial,sambrial,Punjab,verified,Sambrial,Punjab,Gujranwala Division,Sialkot,32.47835,74.35338,1166265,
 270781,Sanjwal,sanjwal,Punjab,verified,Sanjwal,Punjab,Rawalpindi Division,Attock,33.76105,72.43315,1166118,
 6065,Sargodha,sargodha,Punjab,verified,Sargodha,Punjab,Sargodha Division,Sargodha,32.08586,72.67418,1166000,
