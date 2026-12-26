@@ -141,7 +141,7 @@ export function CityDirectory({api, cities, regions, provinces, detailPath, revi
             aria-label={`View ${city.name} on map`}>Map</a>}
           <a href={`/compare?city=${city.id}`} aria-label={`Compare ${city.name}`}>Compare</a>
           {favorites && <button type="button" className="secondary" disabled={favorites.busy || !favorites.cities}
-            aria-pressed={saved.has(city.id)} aria-label={`Favorite ${city.name}`} onClick={() => favorites.toggle(city)}>
+            aria-pressed={saved.has(city.id)} aria-label={`${saved.has(city.id) ? "Saved" : "Save"} ${city.name}`} onClick={() => favorites.toggle(city)}>
             {saved.has(city.id) ? "Saved" : "Save"}
           </button>}
         </div>

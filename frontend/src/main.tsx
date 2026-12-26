@@ -53,16 +53,47 @@ function currentAuthMode(): AuthMode {
   return "sign-in";
 }
 
+function CodeField({id, label, value, change, focus = false}: {
+  id: string; label: string; value: string; change: (value: string) => void; focus?: boolean;
+}) {
+  const field = useRef<HTMLInputElement>(null);
+  const [hint, setHint] = useState("");
+  function edit(raw: string) {
+    setHint("");
+    const digits = raw.replace(/[\s-]/g, "");
+    change(/^\d{6}$/.test(digits) ? digits : raw.trim());
+  }
+  async function paste() {
+    try {
+      const text = (await navigator.clipboard.readText()).replace(/[\s-]/g, "");
+      if (/^\d{6}$/.test(text)) edit(text);
+      else setHint("Copy just the six digits from your email.");
+    } catch {
+      setHint("Paste into the code field manually or type the six digits.");
+    }
+    field.current?.focus();
+  }
+  return <div>
+    <label htmlFor={id}>{label}</label>
+    <div className="code-entry">
+      <input id={id} name="code" ref={field} value={value} onChange={e => edit(e.target.value)}
+        autoFocus={focus} autoComplete="one-time-code" autoCapitalize="none" spellCheck={false}
+        inputMode="numeric" minLength={6} maxLength={32} required placeholder="000000"
+        aria-describedby={id+"-help"} />
+      <button type="button" className="secondary" onClick={() => void paste()}>Paste code</button>
+    </div>
+    <p id={id+"-help"} className="auth-field-help" role="status">
+      {hint || "Enter the six digits from your email. You have five attempts per code."}
+    </p>
+  </div>;
+}
+
 function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (email: string) => void}) {
   const [email, setEmail] = useState("");
   const [codeRequested, setCodeRequested] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const resetCode = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (codeRequested) resetCode.current?.focus();
-  }, [codeRequested]);
+  const [code, setCode] = useState("");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -110,13 +141,7 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
           readOnly={codeRequested} autoComplete="email" required maxLength={200} />
       </label>
       {codeRequested && <>
-        <div>
-          <label htmlFor="recovery-code">Reset code</label>
-          <input id="recovery-code" name="code" ref={resetCode} autoComplete="one-time-code"
-            autoCapitalize="none" spellCheck={false} required inputMode="numeric" minLength={6} maxLength={32}
-            aria-describedby="recovery-code-help" />
-          <p id="recovery-code-help" className="auth-field-help">Enter the six-digit code from your email.</p>
-        </div>
+        <CodeField id="recovery-code" label="Reset code" value={code} change={setCode} focus />
         <div>
           <label htmlFor="recovery-password">New password</label>
           <input id="recovery-password" name="password" type="password" autoComplete="new-password"
@@ -129,7 +154,7 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
       </>}
       <button className="auth-submit" disabled={busy}>{busy ? "Working…" : codeRequested ? "Reset password" : "Send reset code"}</button>
       {codeRequested && <button type="button" className="secondary auth-resend" disabled={busy}
-        onClick={() => { setError(""); setCodeRequested(false); }}>Request another code</button>}
+        onClick={() => { setError(""); setCode(""); setCodeRequested(false); }}>Request another code</button>}
     </form>
     <p className="auth-switch"><a href="/sign-in" onClick={event => navClick(event, onBack)}>Back to sign in</a></p>
   </AuthLayout>;
@@ -152,6 +177,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
     }
     const onPop = () => {
       setMode(currentAuthMode());
+      setShowPassword(false);
       setPassword("");
       setNotice("");
       setError("");
@@ -169,6 +195,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
     const target = "/" + next;
     if (window.location.pathname !== target) window.history.pushState(null, "", target);
     setMode(next);
+    setShowPassword(false);
     setPassword("");
     setError("");
     setNotice(flash);
@@ -392,10 +419,7 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
             </button>
           </div>
           <form onSubmitCapture={validateForm} onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
-            <label>six-digit verification code
-              <input name="code" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value)}
-                inputMode="numeric" minLength={6} maxLength={32} required placeholder="Paste six-digit code from email" />
-            </label>
+            <CodeField id="verify-code" label="Six-digit verification code" value={code} change={setCode} />
             <button disabled={busy || !code.trim()}>Verify email</button>
           </form>
         </>

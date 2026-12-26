@@ -285,7 +285,7 @@ export function CityHistory({
       <h2>{monitor ? "AQI trend" : label}</h2>
       {monitor ? <div className="monitor-ranges" role="group" aria-label="Time range">
         {rangeOptions.map(option => <button type="button" key={option} className="secondary"
-          aria-label={`Last ${option} hours`} aria-pressed={hours === option} onClick={() => setHours(option)}>
+          aria-label={`${option / 24} ${option === 24 ? "day" : "days"} · Last ${option} hours`} aria-pressed={hours === option} onClick={() => setHours(option)}>
           {option / 24} {option === 24 ? "day" : "days"}
         </button>)}
       </div> : <TimeRange hours={hours} onChange={setHours} />}

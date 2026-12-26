@@ -91,3 +91,17 @@
   .auth-entry { width: min(86%, 390px); gap: 20px; }
   .auth-content { align-self: start; }
 }
+
+.code-entry {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.code-entry input {
+  min-width: 0;
+  flex: 1 1 9rem;
+  font: 600 1.15rem var(--font-metadata);
+  letter-spacing: .15em;
+}
+.code-entry button { flex: 0 0 auto; }

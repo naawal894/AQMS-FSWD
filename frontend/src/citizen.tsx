@@ -86,6 +86,7 @@ function CityPicker({cities, regions, selected, onChoose}: {
       aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id + "-results" : undefined}
       aria-activedescendant={open && results[active] ? itemId(active) : undefined}
       onFocus={() => setOpen(true)}
+      onClick={() => setOpen(true)}
       onBlur={close}
       onChange={event => { setQuery(event.target.value); setOpen(true); setActive(-1); }}
       onKeyDown={event => {
@@ -93,11 +94,12 @@ function CityPicker({cities, regions, selected, onChoose}: {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
           setOpen(true);
-          setActive(value => event.key === "ArrowDown" ? Math.min(value + 1, results.length - 1) : Math.max(value - 1, 0));
+          setActive(value => event.key === "ArrowDown" ? Math.min(value + 1, results.length - 1) : value < 0 ? results.length - 1 : Math.max(value - 1, 0));
         }
-        if (event.key === "Enter" && open && results[active]) {
+        const match = results[active] ?? (results.length === 1 ? results[0] : undefined);
+        if (event.key === "Enter" && open && match) {
           event.preventDefault();
-          choose(results[active]);
+          choose(match);
         }
       }} />
     {open && <div className="city-picker-results">

@@ -31,7 +31,8 @@ export function PortalHeader({
         <span>{accountName}</span>
         <button type="button" className="secondary" onClick={onSignOut}>Sign out</button>
         <button type="button" className="secondary citizen-menu-button" ref={menuButton}
-          aria-expanded={menuOpen} aria-controls={navigationId} onClick={() => onMenuChange(!menuOpen)}>Menu</button>
+          aria-expanded={menuOpen} aria-controls={navigationId} onClick={() => onMenuChange(!menuOpen)}
+          onKeyDown={event => { if (event.key === "Escape" && menuOpen) onMenuChange(false); }}>Menu</button>
       </div>
     </div>
     <nav id={navigationId} className="portal-nav" aria-label={navigationLabel} data-expanded={menuOpen}
