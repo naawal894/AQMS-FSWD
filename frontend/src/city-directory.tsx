@@ -69,7 +69,7 @@ export function CityDirectory({api, cities, regions, provinces, detailPath, revi
   return <section className="city-directory" aria-label="City directory">
     <div className="directory-filters">
       <label className="directory-search">Search cities or aliases
-        <input type="search" value={query} onChange={event => setQuery(event.target.value)} />
+        <input type="search" maxLength={120} value={query} onChange={event => setQuery(event.target.value)} />
       </label>
       <label>Province or territory
         <select value={province} onChange={event => {setProvince(event.target.value); setRegion("");}}>

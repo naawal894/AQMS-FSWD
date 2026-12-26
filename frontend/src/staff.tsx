@@ -1,3 +1,4 @@
+import { validateForm } from "./input-validation";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
@@ -361,7 +362,7 @@ function RegionalAdvisories({api, cities, revision}: {
       {cities.length === 0 ? (
         <p className="citizen-note" style={{marginTop: 12}}>No monitored cities are assigned to your region.</p>
       ) : (
-        <form onSubmit={e => void generate(e)} style={{marginTop: 14}}>
+        <form onSubmitCapture={validateForm} onSubmit={e => void generate(e)} style={{marginTop: 14}}>
           <label>Monitored city
             <select value={cityId} onChange={e => { setCityId(Number(e.target.value)); setError(""); }} required>
               {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
@@ -518,7 +519,7 @@ function RequisitionsSection({api, role, regions, revision}: {
         <p className="citizen-note" style={{marginTop: 4}}>
           Assigned region: <strong>{regions[0]?.name ?? "Loading assigned region…"}</strong> (read-only scope)
         </p>
-        <form onSubmit={e => void submitNew(e)} style={{marginTop: 12, maxWidth: 620}}>
+        <form onSubmitCapture={validateForm} onSubmit={e => void submitNew(e)} style={{marginTop: 12, maxWidth: 620}}>
           <label>Resource type (required)
             <input name="resource_type" required maxLength={150} placeholder="e.g., Mobile air quality inspection unit" />
           </label>
@@ -604,7 +605,7 @@ function RequisitionsSection({api, role, regions, revision}: {
             </p>
           </>}
           {role === "super_admin" && selected.status === "pending" && (
-            <form onSubmit={e => void submitDecision(e, selected.id)} className="staff-divider-form">
+            <form onSubmitCapture={validateForm} onSubmit={e => void submitDecision(e, selected.id)} className="staff-divider-form">
               <h3>Record one-time decision</h3>
               <div className="civic-radio-list" role="radiogroup" aria-label="Decision">
                 <label>
@@ -817,7 +818,7 @@ function SuperAdminAccounts({api, regions, provinces, revision}: {
     <section className="citizen-panel" aria-label="Role and scope editor">
       <h2>{selectedUser ? `Edit role · ${selectedUser.name}` : "Role and scope assignment"}</h2>
       {!selectedUser && <p className="citizen-note" style={{marginTop: 8}}>Select a non-Super-Admin account from the table to modify its role and geographic scope.</p>}
-      {selectedUser && <form onSubmit={e => void saveRole(e)} style={{marginTop: 12}}>
+      {selectedUser && <form onSubmitCapture={validateForm} onSubmit={e => void saveRole(e)} style={{marginTop: 12}}>
         <p className="citizen-note">Account: <strong>{selectedUser.email}</strong> · Current role: <strong>{ROLE_LABELS[selectedUser.role] ?? selectedUser.role}</strong></p>
         <label>Target role
           <select value={targetRole} onChange={e => {

@@ -68,6 +68,12 @@ export async function request<T>(path: string, token?: string, init: RequestInit
   if (response.status === 204) return undefined as T;
   if (!response.ok) {
     const error = await response.json().catch(() => null);
+    const issue = Array.isArray(error?.detail) ? error.detail[0] : null;
+    const field = issue?.loc?.at(-1);
+    if (response.status === 422 && typeof field === "string" && typeof issue.msg === "string") {
+      const label = field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+      throw new ApiError(422, label + ": " + issue.msg.replace(/^Value error, /i, ""));
+    }
     throw new ApiError(response.status, typeof error?.detail === "string"
       ? error.detail : response.status === 422 ? "Check the form fields and try again."
       : "The server could not complete this request.");

@@ -643,7 +643,7 @@ export function CityComparison({api, cityOptions, regions, initialCityId}: {
       <label className="comparison-search">
         <span>Filter cities</span>
         <input
-          type="search"
+          type="search" maxLength={120}
           value={search}
           placeholder="Search city name…"
           onChange={event => setSearch(event.target.value)}

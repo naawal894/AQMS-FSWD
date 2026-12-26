@@ -82,7 +82,7 @@ function CityPicker({cities, regions, selected, onChoose}: {
   }, [active, id, open]);
   return <div className="city-picker">
     <label htmlFor={id}>Choose a city</label>
-    <input id={id} type="search" role="combobox" autoComplete="off" value={query} placeholder={selected?.name}
+    <input id={id} type="search" maxLength={120} role="combobox" autoComplete="off" value={query} placeholder={selected?.name}
       aria-autocomplete="list" aria-expanded={open} aria-controls={open ? id + "-results" : undefined}
       aria-activedescendant={open && results[active] ? itemId(active) : undefined}
       onFocus={() => setOpen(true)}

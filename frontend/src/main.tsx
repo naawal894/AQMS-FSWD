@@ -1,3 +1,4 @@
+import { validateForm } from "./input-validation";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -103,7 +104,7 @@ function PasswordRecovery({onBack, onReset}: {onBack: () => void; onReset: (emai
       If this email belongs to a verified AQMS account, a reset code was requested. Check your inbox and spam folder.
     </p>}
     {error && <p className="civic-alert-error" role="alert">{error}</p>}
-    <form onSubmit={event => void submit(event)}>
+    <form onSubmitCapture={validateForm} onSubmit={event => void submit(event)}>
       <label>Email address
         <input type="email" value={email} onChange={event => setEmail(event.target.value)}
           readOnly={codeRequested} autoComplete="email" required maxLength={200} />
@@ -220,7 +221,7 @@ function AuthView({signedIn}: {signedIn: (token: string) => void}) {
     description={registering ? "Save your cities and set air quality alerts." : "View local air quality, trends and alerts."}>
     {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
     {error && <p className="civic-alert-error" role="alert">{error}</p>}
-    <form onSubmit={e => void submit(e)}>
+    <form onSubmitCapture={validateForm} onSubmit={e => void submit(e)}>
       {registering && (
         <label>Full name (required)
           <input name="name" value={name} onChange={e => setName(e.target.value)}
@@ -361,7 +362,7 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
       <h2>Account details</h2>
       {error && <p className="civic-alert-error" role="alert" style={{marginTop: 10}}>{error}</p>}
       {note && <p className="civic-alert-ok" role="status" style={{marginTop: 10}}>{note}</p>}
-      <form onSubmit={e => void saveProfile(e)} style={{marginTop: 12}}>
+      <form onSubmitCapture={validateForm} onSubmit={e => void saveProfile(e)} style={{marginTop: 12}}>
         <label>Display name (required)
           <input name="name" value={name} onChange={e => setName(e.target.value)} maxLength={100} required />
         </label>
@@ -390,7 +391,7 @@ function ProfilePage({token, profile, regions, provinces, onUpdate}: {
               {challengeRequested ? "Resend verification code" : "Send verification code"}
             </button>
           </div>
-          <form onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
+          <form onSubmitCapture={validateForm} onSubmit={e => void submitCode(e)} style={{marginTop: 16}}>
             <label>32-character verification code (case-sensitive)
               <input name="code" value={code} onChange={e => setCode(e.target.value)}
                 minLength={32} maxLength={32} required placeholder="Paste 32-character code from email" />
@@ -461,7 +462,7 @@ function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
     <div className="civic-split-grid">
       <section className="citizen-panel" aria-label="Alert rule editor">
         <h2>{edit ? `Edit alert rule #${edit.id}` : "Create an alert rule"}</h2>
-        <form key={edit?.id ?? `new-${selectedCity ?? ""}`} onSubmit={event => {
+        <form onSubmitCapture={validateForm} key={edit?.id ?? `new-${selectedCity ?? ""}`} onSubmit={event => {
           event.preventDefault();
           const form = event.currentTarget;
           const fields = new FormData(form);
@@ -673,7 +674,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
     <div className="civic-split-grid">
       <section className="citizen-panel" aria-label="Report a pollution incident">
         <h2>Report a pollution or smog incident</h2>
-        <form onSubmit={e => void submitReport(e)} style={{marginTop: 12}}>
+        <form onSubmitCapture={validateForm} onSubmit={e => void submitReport(e)} style={{marginTop: 12}}>
           <label>City (required)
             <select value={cityId} onChange={e => handleCityChange(e.target.value)} required>
               <option value="" disabled>Select a city</option>
@@ -808,7 +809,7 @@ function CitizenFeedbackPage({token, regions, onSignOut}: {
     </p>
     {error && <p className="civic-alert-error" role="alert" style={{marginTop: 10}}>{error}</p>}
     {notice && <p className="civic-alert-ok" role="status" style={{marginTop: 10}}>{notice}</p>}
-    <form onSubmit={e => void submit(e)} style={{marginTop: 14}}>
+    <form onSubmitCapture={validateForm} onSubmit={e => void submit(e)} style={{marginTop: 14}}>
       <label>Region (required)
         <select value={regionId} onChange={e => setRegionId(e.target.value)} required>
           <option value="" disabled>Select a region</option>
