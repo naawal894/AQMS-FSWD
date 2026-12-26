@@ -9,3 +9,6 @@ venv
 frontend
 temp
 results
+.backup-key
+backups
+*.dump.gpg
