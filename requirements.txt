@@ -13,3 +13,4 @@ PyJWT>=2.10,<3
 pwdlib[argon2,bcrypt]>=0.2,<1
 email-validator>=2.2,<3
 python-multipart>=0.0.22,<1
+redis>=6.2,<9

@@ -10,6 +10,7 @@ import time
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+from app import operations
 from app.database import SessionLocal
 from app.forecast_job import publish_forecasts
 from app.ingest_estimates import backfill_cams_history, ingest_estimates
@@ -98,14 +99,20 @@ def run_cycle(*, alerts: bool):
     ]
     if alerts:
         stages.append(("alerts", process_alerts))
+    results = {}
     for name, stage in stages:
         try:
             missing = stage()
+            results[name] = "partial" if missing else "ok"
+            if name in ("WAQI", "Hawanama", "CAMS history", "CAMS current"):
+                operations.shared(lambda r: r.set("history-version", str(time.time_ns())))
             if missing:
                 logger.warning("%s incomplete for %s locations", name, missing)
         except Exception as exc:
+            results[name] = "failed"
             # Provider errors can contain credential-bearing URLs.
             logger.warning("%s stage failed (%s). Will retry next cycle.", name, type(exc).__name__)
+    return results
 
 
 def main() -> None:
@@ -125,7 +132,8 @@ def main() -> None:
     while True:
         if heartbeat:
             Path(heartbeat).touch()
-        run_cycle(alerts=not args.no_alerts)
+        results = run_cycle(alerts=not args.no_alerts)
+        operations.worker_cycle(interval, results)
         time.sleep(interval)
 
 

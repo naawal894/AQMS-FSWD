@@ -17,6 +17,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.operations import account_delay
 from app.database import SessionLocal, get_db
 from app.input_validation import Address, Code, Name, NewPassword
 from app.mail import deliver, is_configured
@@ -129,7 +130,15 @@ def require_role(user: User, *roles: str) -> None:
         raise HTTPException(403, "This role cannot perform that action")
 
 
+def account_budget(action: str, email: str):
+    key = hmac.digest(signing_key().encode(), f"limit:{action}:{email.lower()}".encode(), "sha256")
+    delay = account_delay(key.hex())
+    if delay > 0:
+        raise HTTPException(429, "Too many requests", headers={"Retry-After": str(delay)})
+
+
 def authenticate(db: Session, email: str, password: str) -> SessionToken:
+    account_budget("login", email)
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
     if user is None or not user.is_active:
         passwords.verify(password, dummy_hash)
@@ -161,6 +170,7 @@ def authenticate(db: Session, email: str, password: str) -> SessionToken:
 
 @router.post("/register", response_model=Profile, status_code=201)
 def register(data: Registration, db: Database, tasks: BackgroundTasks):
+    account_budget("register", data.email)
     should_send_code = is_configured()
     code = new_code() if should_send_code else None
     now = datetime.now(timezone.utc) if should_send_code else None
@@ -253,6 +263,7 @@ def send_password_reset(email: str) -> None:
 def request_password_reset(data: PasswordResetRequest, tasks: BackgroundTasks):
     if not is_configured():
         raise HTTPException(503, "Password recovery is temporarily unavailable")
+    account_budget("recover", data.email)
     tasks.add_task(send_password_reset, data.email.lower())
     return {"status": "accepted"}
 

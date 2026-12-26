@@ -1,5 +1,8 @@
 from contextlib import asynccontextmanager
 from os import getenv
+from time import perf_counter
+
+from starlette.concurrency import run_in_threadpool
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -10,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app import api_alerts, api_auth, api_monitoring, api_workflows
+from app import operations, api_alerts, api_auth, api_monitoring, api_workflows
 from app.api_auth import Database
 from app.config import PROJECT_ROOT
 
@@ -22,6 +25,22 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="AQMS", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def measure_requests(request, call_next):
+    if not request.url.path.startswith("/api/"):
+        return await call_next(request)
+    start = perf_counter()
+    response = None
+    try:
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    finally:
+        await run_in_threadpool(operations.record, (perf_counter() - start) * 1000,
+                                response.status_code if response else 500,
+                                response.headers.get("X-AQMS-Cache") if response else None)
 
 
 @app.exception_handler(RequestValidationError)

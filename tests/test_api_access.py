@@ -414,3 +414,63 @@ def test_six_digit_attempt_limit_and_legacy_codes(api, monkeypatch):
         user.email_attempts = 0
         db.commit()
     assert client.post(path+"verify", headers=headers, json={"code": legacy}).status_code == 200
+
+
+def test_operations_scope_and_private_responses(api):
+    client, engine = api
+    uid, headers = register_and_login(client, "ops@example.org")
+    path = "/api/v1/admin/operations"
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=headers).status_code == 403
+    set_role(engine, uid, "super_admin")
+    result = client.get(path, headers=headers)
+    assert result.status_code == 200
+    assert result.json()["missing"] == result.json()["total"] == 3
+    assert result.headers["cache-control"] == "private, no-store"
+
+
+def test_history_cache_authorizes_before_read_and_falls_back(api, monkeypatch):
+    from app import operations
+    from app.models import AQIReading
+    from redis import ConnectionError
+    client, engine = api
+    uid, headers = register_and_login(client, "history-cache@example.org")
+    with Session(engine) as db:
+        db.add(AQIReading(city_id=1, aqi=84, source="OPEN_METEO_CAMS", recorded_at=datetime.now(timezone.utc)))
+        db.commit()
+    values = {}
+
+    class Store:
+        def get(self, key):
+            return values.get(key)
+
+        def set(self, key, value, ex):
+            values[key] = value
+            return True
+
+        def pipeline(self):
+            raise ConnectionError()
+
+    store = Store()
+    monkeypatch.setattr(operations, "record", lambda *_: None)
+    monkeypatch.setattr(operations, "_retry_at", 0)
+    monkeypatch.setattr(operations, "client", lambda: store)
+    path = "/api/v1/cities/1/history?series=estimated"
+    first = client.get(path, headers=headers)
+    assert first.headers["x-aqms-cache"] == "MISS"
+    hit = client.get(path, headers=headers)
+    assert hit.headers["x-aqms-cache"] == "HIT"
+    assert hit.json() == first.json()
+    values["history-version"] = "2"
+    assert client.get(path, headers=headers).headers["x-aqms-cache"] == "MISS"
+    monkeypatch.setattr(store, "get", lambda key: store.pipeline())
+    assert client.get(path, headers=headers).headers["x-aqms-cache"] == "BYPASS"
+    set_role(engine, uid, "regional_officer", region=2, province=1)
+    assert client.get(path, headers=headers).status_code == 404
+
+
+def test_account_limit_returns_retry_after(api, monkeypatch):
+    client, _ = api
+    monkeypatch.setattr("app.api_auth.account_delay", lambda _: 23)
+    res = client.post("/api/v1/auth/login", json={"email": "qa@example.org", "password": "invalid"})
+    assert res.status_code == 429 and res.headers["retry-after"] == "23"

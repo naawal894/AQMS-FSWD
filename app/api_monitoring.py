@@ -1,10 +1,11 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError
 from sqlalchemy import and_, func, or_, select
 
+from app import operations
 from app.input_validation import RecordId
 from app.api_auth import CurrentUser, Database, require_role
 from app.aqi_provider_data import CAMS_SOURCE, CURRENT_MAX_AGE, HAWANAMA_SOURCE, FORECAST_HISTORY_HOURS, hourly_tail
@@ -166,8 +167,12 @@ def cities(db: Database, user: CurrentUser):
     return result
 
 
+history_rows = TypeAdapter(list[Observation])
+
+
 @router.get("/cities/{city_id}/history", response_model=list[Observation])
 def history(
+    response: Response,
     city_id: RecordId,
     db: Database,
     user: CurrentUser,
@@ -182,7 +187,18 @@ def history(
     else:
         source = CAMS_SOURCE if series == "estimated" else HAWANAMA_SOURCE
         source_filter = and_(AQIReading.source == source, AQIReading.station_id.is_(None))
-    return db.scalars(
+    key = operations.history_key(user, city, hours, series)
+    response.headers["X-AQMS-Cache"] = "BYPASS"
+    if key:
+        cached = operations.shared(lambda r: r.get(key))
+        if cached:
+            try:
+                rows = history_rows.validate_json(cached)
+                response.headers["X-AQMS-Cache"] = "HIT"
+                return [row for row in rows if end - timedelta(hours=hours) <= utc_timestamp(row.recorded_at) <= end]
+            except ValidationError:
+                pass
+    rows = db.scalars(
         select(AQIReading)
         .where(
             AQIReading.city_id == city.id,
@@ -192,6 +208,11 @@ def history(
         .order_by(AQIReading.recorded_at)
         .limit(5000)
     ).all()
+    if rows and key:
+        payload = history_rows.dump_json(history_rows.validate_python(rows))
+        if operations.shared(lambda r: r.set(key, payload, ex=45)):
+            response.headers["X-AQMS-Cache"] = "MISS"
+    return rows
 
 
 @router.get("/favorites", response_model=list[CityView])
@@ -324,3 +345,31 @@ def unfavorite(city_id: RecordId, db: Database, user: CurrentUser):
 
     require_role(user, "citizen")
     remove_favorite(db, user.id, city_id)
+
+@router.get("/admin/operations")
+def operations_overview(db: Database, user: CurrentUser):
+    require_role(user, "super_admin")
+    now = datetime.now(timezone.utc)
+    total = db.scalar(select(func.count(City.id)))
+    latest = db.execute(
+        select(ForecastRun.city_id, func.max(ForecastRun.last_observed_at))
+        .join(City, ForecastRun.city_id == City.id)
+        .where(ForecastRun.last_observed_at.between(now - CURRENT_MAX_AGE, now),
+               or_(ForecastRun.station_id.in_([CAMS_SOURCE, HAWANAMA_SOURCE]),
+                   ForecastRun.station_id == City.waqi_station_id))
+        .group_by(ForecastRun.city_id)
+    ).all()
+    expiring = sum(now - utc_timestamp(stamp) >= CURRENT_MAX_AGE - timedelta(hours=1) for _, stamp in latest)
+    sources = db.execute(
+        select(AQIReading.source, func.count(func.distinct(AQIReading.city_id)),
+               func.max(AQIReading.recorded_at))
+        .join(City, AQIReading.city_id == City.id)
+        .where(AQIReading.recorded_at.between(now - CURRENT_MAX_AGE, now),
+               or_(and_(AQIReading.source == "WAQI", AQIReading.station_id == City.waqi_station_id),
+                   and_(AQIReading.source.in_([CAMS_SOURCE, HAWANAMA_SOURCE]), AQIReading.station_id.is_(None))))
+        .group_by(AQIReading.source)
+    )
+    return dict(operations.metrics(), checked=now, total=total, expiring=expiring,
+                current=len(latest) - expiring, missing=total - len(latest),
+                providers={source: dict(count=count, latest=utc_timestamp(stamp))
+                           for source, count, stamp in sources})
