@@ -219,3 +219,31 @@ class AuditEvent(Base):
     target_id = Column(Integer, nullable=False)
     change = Column(JSON, nullable=False)
     occurred_at = Column(DateTime(timezone=True), nullable=False, default=now)
+
+
+class RoleApplication(Base):
+    __tablename__ = 'role_applications'
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
+    requested_role = Column(String(30), nullable=False)
+    province_id = Column(Integer, ForeignKey('provinces.id'), nullable=True)
+    region_id = Column(Integer, ForeignKey('regions.id'), nullable=True)
+    reason = Column(Text, nullable=False)
+    status = Column(String(30), nullable=False, default='pending')
+    admin_remark = Column(Text, nullable=True)
+    reviewed_by = Column(Integer, ForeignKey('users.id'), nullable=True)
+    reviewed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        CheckConstraint("requested_role IN ('regional_officer', 'provincial_admin')", name='ck_role_app_role'),
+        CheckConstraint("status IN ('pending', 'approved', 'denied')", name='ck_role_app_status'),
+        CheckConstraint(
+            "(requested_role = 'provincial_admin' AND province_id IS NOT NULL AND region_id IS NULL) "
+            "OR (requested_role = 'regional_officer' AND region_id IS NOT NULL)",
+            name='ck_role_app_scope',
+        ),
+        ForeignKeyConstraint(
+            ['region_id', 'province_id'], ['regions.id', 'regions.province_id'],
+            name='fk_role_app_region_province',
+        ),
+    )
