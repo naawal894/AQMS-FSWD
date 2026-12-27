@@ -19,6 +19,22 @@ export type City = {
 export type Region = { id: number; name: string; province_id: number };
 export type Province = { id: number; name: string };
 
+export type RoleApplicationRecord = {
+  id: number;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  requested_role: "regional_officer" | "provincial_admin";
+  province_id: number | null;
+  region_id: number | null;
+  reason: string;
+  status: "pending" | "approved" | "denied";
+  admin_remark: string | null;
+  reviewed_by: number | null;
+  reviewed_at: string | null;
+  created_at: string;
+};
+
 export type Observation = {
   aqi: number;
   recorded_at: string;
