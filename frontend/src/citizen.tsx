@@ -19,7 +19,7 @@ const CitizenMap = lazy(() => import("./citizen-map"));
 
 const pages = {
   "/monitor": "Air quality", "/catalogue": "All cities", "/map": "Map", "/compare": "Compare", "/favorites": "Favorites",
-  "/alerts": "Alerts", "/reports": "Report incident", "/reports/status": "Report status", "/feedback": "Feedback", "/profile": "Profile",
+  "/alerts": "Alerts", "/reports": "Report incident", "/reports/status": "My report", "/feedback": "Feedback", "/profile": "Profile",
 };
 export type CitizenPath = keyof typeof pages;
 export type WorkflowPage = "alerts" | "reports" | "reports/status" | "feedback" | "profile";
