@@ -75,7 +75,7 @@ services:
       AQMS_WORKER_INTERVAL_SECONDS: ${AQMS_WORKER_INTERVAL_SECONDS:-900}
     command: ["python", "-m", "app.worker"]
     healthcheck:
-      test: ["CMD", "python", "-m", "app.worker", "--check"]
+      test: ["CMD", "python", "-m", "app.worker_health"]
       interval: 60s
       start_period: 10s
       timeout: 15s

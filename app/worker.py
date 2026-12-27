@@ -19,6 +19,7 @@ from app.ingest_hawanama import ingest_hawanama
 from app.ingest_waqi import WAQIConfigurationError, ingest
 from app.mail import deliver
 from app.models import AlertHistory, AlertRule, AQIReading, City, User
+from app.worker_health import heartbeat_status, poll_interval
 
 logger = logging.getLogger(__name__)
 
@@ -125,14 +126,10 @@ def main() -> None:
     parser.add_argument("--check", action="store_true", help="Check the local worker loop heartbeat")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
-    interval = int(getenv("AQMS_WORKER_INTERVAL_SECONDS", "").strip() or "900")
-    if interval < 60:
-        raise RuntimeError("Set AQMS_WORKER_INTERVAL_SECONDS to at least 60")
+    interval = poll_interval()
     heartbeat = getenv("AQMS_WORKER_HEARTBEAT")
     if args.check:
-        if not heartbeat or not Path(heartbeat).is_file():
-            raise SystemExit(1)
-        raise SystemExit(int(time.time() - Path(heartbeat).stat().st_mtime > interval + 600))
+        raise SystemExit(heartbeat_status(heartbeat, interval))
     while True:
         if heartbeat:
             Path(heartbeat).touch()
