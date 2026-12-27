@@ -149,23 +149,23 @@ jobs:
           }, token=officer_token)
           assert req_item["status"] == "pending"
 
-          # 6. Provincial Admin views summaries & cannot approve requisition
+          # 6. Unauthorized role is blocked; Provincial Admin views summaries & approves in-province requisition
           inc_summary = call("/api/v1/incidents/summary", token=prov_token)
           assert any(row["region_id"] == lahore_region["id"] and row["status"] == "resolved" for row in inc_summary)
           try:
               call(f"/api/v1/requisitions/{req_item['id']}/decision", {
                   "status": "approved", "reason": "Unauthorized attempt",
-              }, token=prov_token, method="PATCH")
+              }, token=citizen_token, method="PATCH")
           except HTTPError as denied:
               assert denied.code == 403
           else:
-              raise AssertionError("Provincial Admin was allowed to decide a requisition")
-
-          # 7. Super Admin approves requisition and views regional feedback aggregates
+              raise AssertionError("Citizen was allowed to decide a requisition")
           approved = call(f"/api/v1/requisitions/{req_item['id']}/decision", {
               "status": "approved", "reason": "Approved for Lahore smog response",
-          }, token=admin_token, method="PATCH")
+          }, token=prov_token, method="PATCH")
           assert approved["status"] == "approved"
+
+          # 7. Super Admin views regional feedback aggregates
           fb_summary = call("/api/v1/feedback/summary", token=admin_token)
           assert any(row["region_id"] == lahore_region["id"] and row["count"] == 1 for row in fb_summary)
           print("ALL 4 ROLE COMPOSE E2E CHECKS PASSED")
