@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from os import getenv
 from typing import Annotated, Literal
 
@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from app.input_validation import BodyId, RecordId, meaningful_text
 from app.api_auth import CurrentUser, Database, Profile, require_role
 from app.api_monitoring import city_scope, scoped_city
+from app.aqi_provider_data import CURRENT_MAX_AGE, HAWANAMA_SOURCE
 from app.geography_scope import region_scope
 from app.models import AQIReading, Advisory, AuditEvent, City, Feedback, IncidentReport, Province, Region, ResourceRequest, RoleApplication, User
 
@@ -334,7 +335,7 @@ def get_advisory_config(user: CurrentUser):
     require_role(user, "regional_officer")
     return {
         "min_aqi": advisory_threshold(),
-        "freshness_hours": 3,
+        "freshness_hours": int(CURRENT_MAX_AGE.total_seconds() / 3600),
         "generator": "rules-v1",
     }
 
@@ -347,13 +348,12 @@ def draft_advisory(data: AdvisoryRequest, db: Database, user: CurrentUser):
     threshold = advisory_threshold()
     reading = db.scalar(select(AQIReading).where(
         AQIReading.city_id == city.id,
-        AQIReading.source == "WAQI",
-        AQIReading.station_id == city.waqi_station_id,
-        AQIReading.station_id.is_not(None),
-        AQIReading.recorded_at.between(now - timedelta(hours=3), now),
+        AQIReading.source == HAWANAMA_SOURCE,
+        AQIReading.station_id.is_(None),
+        AQIReading.recorded_at.between(now - CURRENT_MAX_AGE, now),
     ).order_by(AQIReading.recorded_at.desc()).limit(1))
     if reading is None:
-        raise HTTPException(409, "A recent verified station observation is required")
+        raise HTTPException(409, "A recent PAQI Hawanama city-average observation is required")
     if reading.aqi < threshold:
         raise HTTPException(
             409,
@@ -363,7 +363,7 @@ def draft_advisory(data: AdvisoryRequest, db: Database, user: CurrentUser):
         IncidentReport.city_id == city.id, IncidentReport.status.in_(["pending", "investigating"])
     ))
     items = [
-        f"Confirm the {city.name} station observation (AQI {reading.aqi:g}) and check nearby station coverage.",
+        f"Confirm the PAQI Hawanama city-average AQI of {reading.aqi:g} for {city.name} and check nearby station coverage.",
         f"Review the {count} pending or investigating reports for the city and validate any clusters before escalating."
         if count else "Check other verified local reports; no open citizen reports are recorded for this city.",
         "Record the evidence, identify the responsible local office, and submit any resource request through the review queue.",

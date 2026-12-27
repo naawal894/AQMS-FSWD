@@ -39,11 +39,9 @@ def worker_db(monkeypatch):
 def test_alert_claim_is_deduplicated(worker_db, monkeypatch):
     with worker_db() as db:
         now = datetime.now(timezone.utc)
-        city = db.get(City, 1)
-        city.waqi_polled_at = now
-        city.waqi_poll_status = "ok"
+        db.get(City, 1).waqi_station_id = None
         db.add(AQIReading(city_id=1, recorded_at=now - timedelta(minutes=1),
-                          fetched_at=now, aqi=150, source="WAQI", station_id="1"))
+                          fetched_at=now, aqi=150, source=aqi_provider_data.HAWANAMA_SOURCE))
         db.commit()
     emails = []
 
@@ -62,18 +60,22 @@ def test_alert_claim_is_deduplicated(worker_db, monkeypatch):
     assert len(emails) == 1
 
 
-def test_alerts_skip_cached_readings_after_provider_failure(worker_db, monkeypatch):
+def test_alerts_skip_stale_hawanama_and_ignore_waqi(worker_db, monkeypatch):
     with worker_db() as db:
         now = datetime.now(timezone.utc)
         city = db.get(City, 1)
         city.waqi_polled_at = now
-        city.waqi_poll_status = "unavailable"
-        db.add(AQIReading(city_id=1, recorded_at=now - timedelta(minutes=1),
-                          fetched_at=now, aqi=150, source="WAQI", station_id="1"))
+        city.waqi_poll_status = "ok"
+        db.add_all([
+            AQIReading(city_id=1, recorded_at=now - timedelta(hours=4),
+                       fetched_at=now, aqi=150, source=aqi_provider_data.HAWANAMA_SOURCE),
+            AQIReading(city_id=1, recorded_at=now - timedelta(minutes=1),
+                       fetched_at=now, aqi=150, source="WAQI", station_id="1"),
+        ])
         db.commit()
 
     def unexpected_send(*args):
-        pytest.fail("A cached reading triggered an email")
+        pytest.fail("A stale Hawanama or WAQI reading triggered an email")
 
     monkeypatch.setattr(worker, "send_notification", unexpected_send)
     worker.process_alerts()

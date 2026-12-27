@@ -103,8 +103,8 @@ An incident and a requisition have separate lifecycles. A request can arise duri
 
 | Workflow | Trigger and outcome |
 |---|---|
-| Alert email | A citizen enables a city rule and verifies their mailbox. The worker checks a fresh, successfully polled WAQI station reading strictly above the threshold. It reserves a unique rule/reading attempt and submits mail to the relay. The history describes the attempt. Relay acceptance alone cannot establish inbox delivery. |
-| Regional advisory | An officer selects an in-scope city. A matching WAQI observation within three hours must reach the configured threshold, default 300 AQI. A rules-based generator uses the reading and open case count to draft checks and response steps for staff. The workflow ends at a stored draft. |
+| Alert email | A citizen enables a city rule and verifies their mailbox. The worker checks the latest PAQI Hawanama city-average AQI from the last three hours for a value strictly above the threshold. It reserves a unique rule/reading attempt and submits mail to the relay. The history describes the attempt. Relay acceptance alone cannot establish inbox delivery. |
+| Regional advisory | An officer selects an in-scope city. A PAQI Hawanama city-average AQI observation within three hours must reach the configured threshold, default 300 AQI. A rules-based generator uses the reading and open case count to draft checks and response steps for staff. The workflow ends at a stored draft. |
 | Resource decision | The officer submits a resource type, quantity and justification. Provincial staff can inspect it. A super admin gives a reason and makes one final approval or denial. A conditional update prevents two reviewers from deciding the same pending request twice. |
 
 The Ridge model predicts AQI. Separate deterministic rules handle alert thresholds, advisory drafting and workflow permissions. [Alert processing](../app/worker.py) · [Civic workflow implementation](../app/api_workflows.py)
@@ -146,5 +146,5 @@ The repository describes a static-asset edge, external CDN configuration and sta
 | Why keep a worker separate from the API? | “Provider delays and model fitting can take time. The worker does those tasks independently, and users can query the last stored result immediately.” |
 | Are all 109 places monitored live? | “There are 109 catalogue entries and 102 mapped cities. Live coverage depends on the provider, location and timestamp. I can show the source and freshness for the city on screen.” |
 | What if a model predicts poorly? | “We display the error alongside a baseline. If persistence has a lower MAE, repeating the last value performed better on that evaluation. That is especially important at longer horizons.” |
-| Does a smoke report trigger an automatic email or forecast? | “A report creates a civic case. Emails follow a verified user’s alert rule against eligible WAQI data. Forecasts follow sufficient continuous hourly history.” |
+| Does a smoke report trigger an automatic email or forecast? | “A report creates a civic case. Emails follow a verified user’s alert rule against recent PAQI Hawanama city-average AQI. Forecasts follow sufficient continuous hourly history.” |
 | What would you identify as the main limitations? | “Verified observations can be sparse, multi-step predictions accumulate error, email depends on an external relay, and the reference deployment shares one host. The UI exposes timestamps, coverage and evaluation so users can judge the evidence.” |

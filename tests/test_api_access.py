@@ -324,6 +324,7 @@ def test_geographic_scope_and_cursor_apply_together(api):
 
 def test_advisory_alerts_feedback_and_admin_role_contracts(api, monkeypatch):
     from datetime import datetime, timezone
+    from app.aqi_provider_data import HAWANAMA_SOURCE
     from app.models import AQIReading
 
     client, engine = api
@@ -344,10 +345,8 @@ def test_advisory_alerts_feedback_and_admin_role_contracts(api, monkeypatch):
     assert cfg.status_code == 200 and cfg.json()["min_aqi"] == 220.0
 
     with Session(engine) as db:
-        city = db.get(City, 1)
-        city.waqi_station_id = "11765"
         db.add(AQIReading(
-            city_id=1, station_id="11765", aqi=180, source="WAQI",
+            city_id=1, aqi=180, source=HAWANAMA_SOURCE,
             recorded_at=datetime.now(timezone.utc),
         ))
         db.commit()
@@ -358,14 +357,15 @@ def test_advisory_alerts_feedback_and_admin_role_contracts(api, monkeypatch):
 
     with Session(engine) as db:
         db.add(AQIReading(
-            city_id=1, station_id="11765", aqi=245, source="WAQI",
+            city_id=1, aqi=220, source=HAWANAMA_SOURCE,
             recorded_at=datetime.now(timezone.utc),
         ))
         db.commit()
 
     draft = client.post("/api/v1/advisories/generate", headers=officer, json={"city_id": 1})
     assert draft.status_code == 201, draft.text
-    assert draft.json()["aqi"] == 245 and draft.json()["review_required"] is True
+    assert draft.json()["aqi"] == 220 and draft.json()["review_required"] is True
+    assert "PAQI Hawanama" in draft.json()["checklist"][0]
 
     # Alert rules owner-scoped CRUD
     created_rule = client.post("/api/v1/alerts/rules", headers=citizen, json={

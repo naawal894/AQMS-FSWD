@@ -610,7 +610,7 @@ function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
   return <div style={{display: "grid", gap: 20}}>
     <section className="citizen-panel">
       <p className="citizen-note" style={{margin: 0}}>
-        Notifications require a verified email address and a recent WAQI station reading above your saved AQI threshold (0-500).
+        Notifications require a verified email address and a PAQI Hawanama city-average reading from the last three hours above your saved AQI threshold (0-500).
       </p>
       {!verified && (
         <p className="citizen-notice" style={{marginTop: 10}}>

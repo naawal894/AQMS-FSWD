@@ -267,7 +267,8 @@ A repeated import skipped all 1,916 duplicate records.
 The AQMS worker downloads the public [PAQI Hawanama city feed](https://hawanama-dashboard.web.app/about/)
 and [Open-Meteo CAMS estimates](https://open-meteo.com/en/docs/air-quality-api). Neither source
 requires a key for this non-commercial setup. The optional WAQI token and verified station mappings
-continue to enable direct station readings and WAQI-based alerts, advisories and AQMS forecasts.
+continue to enable direct station readings and WAQI-based AQMS forecasts. Alerts and advisories
+use PAQI Hawanama city-average AQI observations from the last three hours.
 
 Apply the existing migrations and seed the reviewed city catalogue before starting the worker.
 

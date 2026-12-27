@@ -1,4 +1,4 @@
-"""Poll verified stations and process deduplicated SMTP alert attempts."""
+"""Poll air quality providers and process deduplicated Hawanama alert attempts."""
 
 from argparse import ArgumentParser
 from pathlib import Path
@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app import operations
+from app.aqi_provider_data import CURRENT_MAX_AGE, HAWANAMA_SOURCE
 from app.database import SessionLocal
 from app.forecast_job import publish_forecasts
 from app.ingest_estimates import backfill_cams_history, ingest_estimates
@@ -24,8 +25,8 @@ logger = logging.getLogger(__name__)
 
 def send_notification(email: str, city: str, reading: AQIReading, threshold: float) -> str:
     return deliver(email, "AQMS threshold alert",
-        f"{city}: observed AQI {reading.aqi:g} exceeded your threshold of {threshold:g}.\n"
-        f"Observed at {reading.recorded_at.isoformat()} from {reading.source}.\n"
+        f"{city}: PAQI Hawanama city-average AQI {reading.aqi:g} exceeded your threshold of {threshold:g}.\n"
+        f"Observed at {reading.recorded_at.isoformat()}.\n"
     )
 
 
@@ -38,13 +39,10 @@ def process_alerts() -> None:
         db.commit()
         latest = select(AQIReading.id, func.row_number().over(
             partition_by=AQIReading.city_id, order_by=AQIReading.recorded_at.desc()
-        ).label("position")).join(City, City.id == AQIReading.city_id).where(
-            AQIReading.source == "WAQI",
-            AQIReading.station_id == City.waqi_station_id,
-            AQIReading.fetched_at.is_not(None),
-            City.waqi_poll_status == "ok",
-            City.waqi_polled_at.between(now - timedelta(hours=3), now),
-            AQIReading.recorded_at.between(now - timedelta(hours=3), now),
+        ).label("position")).where(
+            AQIReading.source == HAWANAMA_SOURCE,
+            AQIReading.station_id.is_(None),
+            AQIReading.recorded_at.between(now - CURRENT_MAX_AGE, now),
         ).subquery()
         candidates = db.execute(select(AlertRule.id, AQIReading.id).join(
             AQIReading, AQIReading.city_id == AlertRule.city_id
@@ -63,8 +61,6 @@ def process_alerts() -> None:
                 continue
             user, city = db.get(User, rule.user_id), db.get(City, reading.city_id)
             if user is None or city is None or not user.is_active or user.email_verified_at is None or rule.city_id != city.id:
-                continue
-            if city.waqi_poll_status != "ok" or city.waqi_station_id != reading.station_id:
                 continue
             existing = db.scalar(select(AlertHistory.id).where(
                 AlertHistory.rule_id == rule_id, AlertHistory.reading_id == reading_id

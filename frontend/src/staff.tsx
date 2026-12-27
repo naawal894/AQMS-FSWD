@@ -301,10 +301,10 @@ function RegionalAdvisories({api, cities, revision}: {
   }, [cities, cityId]);
 
   const current = cities.find(c => c.city.id === cityId);
-  const stationHistory = useResource<Observation[]>(api,
-    current?.station_configured ? `/cities/${cityId}/history?hours=3&series=observed` : null, revision);
-  const waqi = stationHistory.data?.at(-1);
-  const eligible = Boolean(waqi && config.data && waqi.aqi >= config.data.min_aqi);
+  const cityHistory = useResource<Observation[]>(api,
+    current && config.data ? `/cities/${cityId}/history?hours=${config.data.freshness_hours}&series=hawanama` : null, revision);
+  const hawanama = cityHistory.data?.at(-1);
+  const eligible = Boolean(hawanama && config.data && hawanama.aqi >= config.data.min_aqi);
 
 
   async function generate(event: FormEvent) {
@@ -327,7 +327,7 @@ function RegionalAdvisories({api, cities, revision}: {
     <section className="citizen-panel">
       <h2>Generate mitigation advisory draft</h2>
       <p className="citizen-note" style={{marginTop: 6}}>
-        Generates a structured mitigation checklist when a city in your assigned region has a verified WAQI observation
+        Generates a mitigation checklist when a city in your assigned region has a PAQI Hawanama city-average reading
         {config.data
           ? ` within the last ${config.data.freshness_hours} hours at or above AQI ${config.data.min_aqi}.`
           : " meeting the service’s configured AQI eligibility threshold."}
@@ -341,13 +341,13 @@ function RegionalAdvisories({api, cities, revision}: {
               {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
             </select>
           </label>
-          {waqi && <p className="citizen-note">
-            WAQI station · AQI {Math.round(waqi.aqi)} · {timestamp(waqi.recorded_at)}
+          {hawanama && <p className="citizen-note">
+            PAQI Hawanama · AQI {hawanama.aqi} · {timestamp(hawanama.recorded_at)}
           </p>}
-          {!eligible && <p className="citizen-note" role="status">{stationHistory.loading ? "Checking station history…" :
-            stationHistory.error ? "Station history could not be loaded. Refresh data to retry." :
-            !waqi ? "Awaiting a verified WAQI station reading for this city within the last three hours." :
-            "The latest station reading is below the advisory threshold."}</p>}
+          {!eligible && <p className="citizen-note" role="status">{config.error || cityHistory.error ? "Advisory data could not be loaded. Refresh data to retry." :
+            !config.data || cityHistory.loading ? "Checking Hawanama history…" :
+            !hawanama ? "No recent PAQI Hawanama reading for this city." :
+            "The latest Hawanama reading is below the advisory threshold."}</p>}
           <button disabled={busy || !eligible}>{busy ? "Generating…" : "Generate draft"}</button>
         </form>
       )}
