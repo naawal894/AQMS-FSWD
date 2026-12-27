@@ -34,6 +34,6 @@ Local geometry lives in [pakistan-admin1.json](../frontend/src/data/pakistan-adm
 
 ## Tile conflicts and coordinate validation
 
-- **Default basemap:** Esri `World_Shaded_Relief` renders elevation/relief only and contains no baked-in political boundaries or labels, so it does not conflict with the local GeoJSON overlays.
+- **Default basemap:** OpenStreetMap supplies street and locality labels. The app draws its reviewed administrative overlays and places city markers using the catalogue coordinates.
 - **Coordinate order:** GeoJSON stores WGS84 `[longitude, latitude]`; Leaflet markers and `CoordinatePickerMap` use `[latitude, longitude]`.
 - **Containment checks:** Automated in [test_map_geography.py](../tests/test_map_geography.py), covering Muzaffarabad and Mirpur (`PK-JK`), Gilgit and Skardu (`PK-GB`), Islamabad (`PK-IS`), Lahore (`PK-PB`), Karachi (`PK-SD`), Peshawar (`PK-KP`), Quetta (`PK-BA`), and every verified coordinate row in [city_catalogue.csv](../app/city_catalogue.csv).

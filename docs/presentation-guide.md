@@ -10,7 +10,7 @@
 
 | Account | Where an ordinary sign-in lands | What to do in the UI | What the next person sees |
 |---|---|---|---|
-| Citizen | Monitor | Choose a city, inspect the reading and history, save a favorite, set an alert or open Reports and describe a local incident. Use Feedback to rate a region’s response. | The reporting citizen can follow their own case. The officer responsible for the city sees it in the regional inbox. |
+| Citizen | Monitor | Choose a city, inspect the reading and history, save a favorite, set an alert or open Report incident and describe a local incident. Use Feedback to rate a region’s response. | The citizen can follow the case on Report status. Pending rows say Awaiting review. The officer responsible for the city sees it in the regional inbox. |
 | Regional Officer | Incident inbox filtered to pending | Open a pending case, start the investigation, then confirm resolution when the work is complete. In Requisitions, enter the resource, quantity and justification. In Advisories, request a draft for an eligible city. | Incident totals change for the province and national views. A separate resource request appears in the decision queue. |
 | Provincial Admin | Provincial overview | Review incident counts by region and status. Open the province’s requisitions to inspect requests and their decisions. Use the catalogue or map to examine conditions in the same province. | This is an oversight desk. A request can go directly from the officer to the super admin. Provincial review requires no approval click. |
 | Super Admin | Requisitions filtered to pending | Open a request, approve or deny it and give a reason. Inspect national incident summaries, regional feedback, account assignments and Operations. | The decision becomes visible to scoped staff. Account assignments determine the geography and workflows a user can access. |
@@ -129,7 +129,7 @@ The repository describes a static-asset edge, external CDN configuration and sta
 |---|---|---|
 | 0:00–0:45 | Problem and opening example | Ask “Where did this AQI number come from, and who acts if someone reports smoke?” Introduce the four roles. |
 | 0:45–2:00 | Citizen monitor, map and history | Pick a mapped city. Read the displayed source and timestamp aloud. Show the same city’s trend and forecast status. Explain a missing forecast using the reason on screen. |
-| 2:00–3:10 | Citizen Reports → Regional Officer inbox | In a demo database, file a clearly labeled sample report in the officer’s region. Open pending incidents as the officer and start investigating. Show the citizen’s updated status. |
+| 2:00–3:10 | Report incident → Regional Officer inbox | In a demo database, file a clearly labeled sample report in the officer’s region. Open pending incidents as the officer and start investigating. Show the citizen’s updated status. |
 | 3:10–4:20 | Officer → Provincial Admin → Super Admin | Submit a sample resource request. Open it in provincial oversight, then make a decision as super admin in the test environment. Return to the officer’s view to show the recorded outcome. |
 | 4:20–5:30 | Architecture diagram and data model | Trace the browser request and worker ingestion arrows. Point out which database records survive a restart and why geography appears in both the data model and permissions. |
 | 5:30–6:40 | Forecast panel | Explain lagged hours, recursive prediction, baseline and the displayed horizon’s MAE. If there is no eligible run, use the offline Lahore example and name its one-hour horizon. |

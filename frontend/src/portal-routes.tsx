@@ -16,7 +16,7 @@ export function defaultLandingForRole(role: string): string {
 export function isRouteAllowedForRole(role: string, pathname: string): boolean {
   if (pathname === "/catalogue" || pathname === "/map" || pathname === "/compare" || pathname === "/profile") return true;
   if (role === "citizen") {
-    return ["/monitor", "/favorites", "/alerts", "/reports", "/feedback"].includes(pathname);
+    return ["/monitor", "/favorites", "/alerts", "/reports", "/reports/status", "/feedback"].includes(pathname);
   }
   if (role === "regional_officer") {
     return ["/region", "/region/incidents", "/region/advisories", "/region/requisitions"].includes(pathname);

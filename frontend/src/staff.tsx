@@ -3,7 +3,7 @@ import { validateForm } from "./input-validation";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, MouseEvent, ReactNode } from "react";
 import { ApiError, request, timestamp } from "./api";
-import type { Profile, Province, Region, RequestApi, Snapshot } from "./api";
+import type { Observation, Profile, Province, Region, RequestApi, Snapshot } from "./api";
 import { aqiBand, aqiBands, displayedReading, freshnessLabel, sourceLabel, useMonitoringRefresh, useResource } from "./citizen-data";
 
 import { CityDetailDrawer } from "./city-detail-drawer";
@@ -145,7 +145,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
       if (controller.signal.aborted) return;
       setItems(rows);
       setHasMore(rows.length === 25);
-      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : rows[0]?.id ?? null));
+      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : null));
     }).catch((err: Error) => {
       if (!controller.signal.aborted) setError(err.message);
     }).finally(() => {
@@ -190,6 +190,11 @@ function RegionalIncidentInbox({api, cities, revision}: {
     }
   }
 
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (selectedId !== null) detailHeading.current?.focus();
+  }, [selectedId]);
+
   const selected = items.find(item => item.id === selectedId) ?? null;
   const cityName = (cityId: number) => cities.find(c => c.city.id === cityId)?.city.name ?? `City #${cityId}`;
 
@@ -228,7 +233,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
               <td>{cityName(item.city_id)}</td>
               <td>{timestamp(item.created_at)}</td>
               <td><StatusBadge status={item.status} /></td>
-              <td><button type="button" className="secondary" onClick={() => { setSelectedId(item.id); setConfirmResolveId(null); }}>Review</button></td>
+              <td><button type="button" className="secondary" onClick={() => { setSelectedId(selectedId === item.id ? null : item.id); setConfirmResolveId(null); }}>{selectedId === item.id ? "Close" : "Review"}</button></td>
             </tr>)}
           </tbody>
         </table>
@@ -239,7 +244,7 @@ function RegionalIncidentInbox({api, cities, revision}: {
     </section>
 
     <section className="citizen-panel" aria-label="Incident detail">
-      <h2>{selected ? `Report #${selected.id}` : "Select a report"}</h2>
+      <h2 ref={detailHeading} tabIndex={-1}>{selected ? `Report #${selected.id}` : "Select a report"}</h2>
       {!selected && <p className="citizen-note">Select an incident report from the inbox to inspect details and update its investigation state.</p>}
       {selected && <>
         <p style={{marginTop: 8}}><StatusBadge status={selected.status} /> · <strong>{cityName(selected.city_id)}</strong></p>
@@ -296,7 +301,11 @@ function RegionalAdvisories({api, cities, revision}: {
   }, [cities, cityId]);
 
   const current = cities.find(c => c.city.id === cityId);
-  const waqi = current?.observation?.source === "WAQI" ? current.observation : undefined;
+  const stationHistory = useResource<Observation[]>(api,
+    current?.station_configured ? `/cities/${cityId}/history?hours=3&series=observed` : null, revision);
+  const waqi = stationHistory.data?.at(-1);
+  const eligible = Boolean(waqi && config.data && waqi.aqi >= config.data.min_aqi);
+
 
   async function generate(event: FormEvent) {
     event.preventDefault();
@@ -328,14 +337,18 @@ function RegionalAdvisories({api, cities, revision}: {
       ) : (
         <form onSubmitCapture={validateForm} onSubmit={e => void generate(e)} style={{marginTop: 14}}>
           <label>Monitored city
-            <select value={cityId} onChange={e => { setCityId(Number(e.target.value)); setError(""); }} required>
+            <select value={cityId} onChange={e => { setCityId(Number(e.target.value)); setError(""); setDraft(null); }} required>
               {cities.map(({city}) => <option key={city.id} value={city.id}>{city.name}</option>)}
             </select>
           </label>
           {waqi && <p className="citizen-note">
             WAQI station · AQI {Math.round(waqi.aqi)} · {timestamp(waqi.recorded_at)}
           </p>}
-          <button disabled={busy || !cityId}>{busy ? "Generating…" : "Generate draft"}</button>
+          {!eligible && <p className="citizen-note" role="status">{stationHistory.loading ? "Checking station history…" :
+            stationHistory.error ? "Station history could not be loaded. Refresh data to retry." :
+            !waqi ? "Awaiting a verified WAQI station reading for this city within the last three hours." :
+            "The latest station reading is below the advisory threshold."}</p>}
+          <button disabled={busy || !eligible}>{busy ? "Generating…" : "Generate draft"}</button>
         </form>
       )}
       {error && <p className="civic-alert-error" role="alert" style={{marginTop: 12}}>{error}</p>}
@@ -431,7 +444,7 @@ function RequisitionsSection({api, role, regions, revision}: {
       if (controller.signal.aborted) return;
       setItems(rows);
       setHasMore(rows.length === 25);
-      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : rows[0]?.id ?? null));
+      setSelectedId(prev => (prev !== null && rows.some(r => r.id === prev) ? prev : null));
     }).catch((err: Error) => {
       if (!controller.signal.aborted) setError(err.message);
     }).finally(() => {
@@ -470,7 +483,7 @@ function RequisitionsSection({api, role, regions, revision}: {
       });
       form.reset();
       setNotice(`Requisition #${created.id} submitted with Pending status.`);
-      setSelectedId(created.id);
+      setSelectedId(null);
       setReloadToken(v => v + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Couldn’t submit requisition.");
@@ -502,6 +515,11 @@ function RequisitionsSection({api, role, regions, revision}: {
   }
 
   const regionName = (id: number) => regions.find(r => r.id === id)?.name ?? `Region #${id}`;
+  const detailHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (selectedId !== null) detailHeading.current?.focus();
+  }, [selectedId]);
+
   const selected = items.find(i => i.id === selectedId) ?? null;
 
   return <div style={{display: "grid", gap: 20}}>
@@ -570,7 +588,7 @@ function RequisitionsSection({api, role, regions, revision}: {
                 <td className="num">{req.quantity}</td>
                 <td><StatusBadge status={req.status} /></td>
                 <td>
-                  <button type="button" className="secondary" disabled={busy || loading} onClick={() => setSelectedId(req.id)}>View</button>
+                  <button type="button" className="secondary" disabled={busy || loading} onClick={() => setSelectedId(selectedId === req.id ? null : req.id)}>{selectedId === req.id ? "Close" : "View"}</button>
                 </td>
               </tr>)}
             </tbody>
@@ -582,7 +600,7 @@ function RequisitionsSection({api, role, regions, revision}: {
       </section>
 
       <section className="citizen-panel" aria-label="Requisition detail">
-        <h2>{selected ? `Requisition #${selected.id}` : "Select a requisition"}</h2>
+        <h2 ref={detailHeading} tabIndex={-1}>{selected ? `Requisition #${selected.id}` : "Select a requisition"}</h2>
         {!selected && <p className="citizen-note" style={{marginTop: 8}}>Select a requisition row to inspect justification and decision details.</p>}
         {selected && <>
           <p style={{marginTop: 8}}><StatusBadge status={selected.status} /> · <strong>{regionName(selected.region_id)}</strong></p>
@@ -892,12 +910,12 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
   const [selectedCityId, setSelectedCityId] = useState<number | undefined>(() => {
     const queryCity = Number(new URLSearchParams(window.location.search).get("city"));
     if (Number.isSafeInteger(queryCity) && queryCity > 0) return queryCity;
-    return cities[0]?.city.id;
+    return undefined;
   });
 
   useEffect(() => {
-    if (filteredCities.length > 0 && !filteredCities.some(c => c.city.id === selectedCityId)) {
-      setSelectedCityId(filteredCities[0].city.id);
+    if (selectedCityId !== undefined && !filteredCities.some(c => c.city.id === selectedCityId)) {
+      setSelectedCityId(undefined);
     }
   }, [filteredCities, selectedCityId]);
 
@@ -908,7 +926,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
   const recentCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "recent").length;
   const cachedCount = cities.filter(c => c.display_kind !== "estimate" && c.freshness === "cached").length;
   const estimatedCount = cities.filter(c => c.display_kind === "estimate").length;
-  const selectedSnapshot = filteredCities.find(c => c.city.id === selectedCityId);
+  const selectedSnapshot = filteredCities.find(c => c.city.id === selectedCityId) ?? filteredCities[0];
   const selectedCity = selectedSnapshot?.city;
 
   const scopeTitle = profile.role === "super_admin"
@@ -956,7 +974,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
         </div>
         <div className="civic-table-wrap">
           <table className="civic-table">
-            <caption>{scopeTitle} — Latest station observations</caption>
+            <caption>{scopeTitle} — Latest observations and estimates</caption>
             <thead>
               <tr>
                 <th scope="col">City</th>
@@ -999,7 +1017,7 @@ function OverviewMonitoring({api, cities, regions, provinces, profile, revision,
           </div>
         </div>
         <Suspense fallback={<p role="status">Loading map…</p>}>
-          <CitizenMap cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
+          <CitizenMap fitCities={profile.role !== "super_admin" || regionFilter !== "all"} cities={filteredCities} selected={selectedCityId} onSelect={setSelectedCityId} />
         </Suspense>
       </section>
     </div>
@@ -1085,6 +1103,7 @@ function StaffMapSection({
   }, [expanded, selectedSnapshot]);
 
   function handleReset() {
+    onSelectCity(undefined);
     setProvinceFilter("");
     setSourceFilter("all");
     setResetSignal(value => value + 1);
@@ -1163,6 +1182,7 @@ function StaffMapSection({
       <div className="map-canvas-wrap">
         <Suspense fallback={<p role="status">Loading city map…</p>}>
           <CitizenMap
+            fitCities={overviewPath !== "/admin"}
             cities={visibleCities}
             selected={selectedCityId}
             onSelect={onSelectCity}

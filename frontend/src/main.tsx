@@ -1,5 +1,5 @@
 import { validateForm } from "./input-validation";
-import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Component, type ReactNode, lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, MouseEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiError, request, timestamp } from "./api";
@@ -619,7 +619,9 @@ function CitizenAlertsPage({token, cities, profile, navigate, selectedCity}: {
   </div>;
 }
 
-function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
+function CitizenReportsPage({token, cities, selectedCity, statusPage, navigate, onSignOut}: {
+  statusPage: boolean;
+  navigate: CitizenNavigate;
   token: string;
   cities: Snapshot[];
   selectedCity?: number;
@@ -632,6 +634,8 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [reports, setReports] = useState<IncidentRecord[]>([]);
   const [selectedReport, setSelectedReport] = useState<IncidentRecord | null>(null);
+  const reportHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { reportHeading.current?.focus(); }, [selectedReport?.id]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -639,6 +643,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
+    if (!statusPage) return;
     const controller = new AbortController();
     setLoading(true);
     const qs = statusFilter === "all" ? "" : `?status=${statusFilter}`;
@@ -656,14 +661,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [token, statusFilter, version, onSignOut]);
-
-  const bounds = useMemo<[number, number][]>(
-    () => cities
-      .filter(({city}) => city.latitude !== null && city.longitude !== null)
-      .map(({city}) => [city.latitude!, city.longitude!]),
-    [cities],
-  );
+  }, [statusPage, token, statusFilter, version, onSignOut]);
 
   const chosenCity = cities.find(c => String(c.city.id) === cityId)?.city;
   const center: [number, number] | undefined =
@@ -700,7 +698,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
       setDescription("");
       setLatInput("");
       setLngInput("");
-      setSelectedReport(created);
+      setSelectedReport(null);
       setNotice(`Incident report #${created.id} submitted with status Pending.`);
       setVersion(v => v + 1);
     } catch (err) {
@@ -717,8 +715,9 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
     {error && <p className="civic-alert-error" role="alert">{error}</p>}
     {notice && <p className="civic-alert-ok" role="status">{notice}</p>}
 
-    <div className="civic-split-grid">
-      <section className="citizen-panel" aria-label="Report a pollution incident">
+    <div>
+      {!statusPage ? <section className="citizen-panel" aria-label="Report a pollution incident">
+        <button className="secondary" onClick={() => navigate("/reports/status")}>Check report status</button>
         <h2>Report a pollution or smog incident</h2>
         <form onSubmitCapture={validateForm} onSubmit={e => void submitReport(e)} style={{marginTop: 12}}>
           <label>City (required)
@@ -732,7 +731,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
               latitude={parsedLat}
               longitude={parsedLng}
               center={center}
-              bounds={bounds}
+              cityName={chosenCity?.name}
               onPick={(lat, lng) => {
                 setLatInput(String(lat));
                 setLngInput(String(lng));
@@ -755,11 +754,10 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
           </label>
           <button disabled={busy}>{busy ? "Submitting…" : "Submit incident"}</button>
         </form>
-      </section>
-
-      <section className="citizen-panel" aria-label="Your submitted reports" aria-busy={loading}>
+      </section> : <section className="citizen-panel" aria-label="Your submitted reports" aria-busy={loading}>
         <div className="citizen-section-heading">
           <h2>Your incident reports</h2>
+          <button type="button" className="secondary" disabled={loading} onClick={() => setVersion(v => v + 1)}>Refresh status</button>
           <label className="citizen-range">Status
             <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
               <option value="all">All</option>
@@ -789,15 +787,15 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
                 <td>{cityName(r.city_id)}</td>
                 <td>{timestamp(r.created_at)}</td>
                 <td><StatusBadge status={r.status} /></td>
-                <td><button type="button" className="secondary" onClick={() => setSelectedReport(r)}>View</button></td>
+                <td>{r.status === "pending" ? "Awaiting review" : <button type="button" className="secondary" onClick={() => setSelectedReport(selectedReport?.id === r.id ? null : r)}>{selectedReport?.id === r.id ? "Close" : "View"}</button>}</td>
               </tr>)}
             </tbody>
           </table>
         </div>}
 
-        {selectedReport && (
+        {selectedReport && selectedReport.status !== "pending" && (
           <div style={{marginTop: 16, paddingTop: 14, borderTop: "1px solid #d4d9df"}}>
-            <h3>Report #{selectedReport.id} · {cityName(selectedReport.city_id)}</h3>
+            <h3 tabIndex={-1} ref={reportHeading}>Report #{selectedReport.id} · {cityName(selectedReport.city_id)}</h3>
             <p style={{marginTop: 6}}><StatusBadge status={selectedReport.status} /></p>
             <dl style={{display: "grid", gap: 6, margin: "8px 0"}}>
               <div><dt className="citizen-note">Submitted</dt><dd>{timestamp(selectedReport.created_at)}</dd></div>
@@ -811,7 +809,7 @@ function CitizenReportsPage({token, cities, selectedCity, onSignOut}: {
             </p>
           </div>
         )}
-      </section>
+      </section>}
     </div>
   </div>;
 }
@@ -954,8 +952,8 @@ function AuthenticatedPortal({token, onSignOut}: {token: string; onSignOut: () =
       if (page === "profile") {
         return <ProfilePage token={token} profile={profile} regions={regions} provinces={provinces} onUpdate={setProfile} />;
       }
-      if (page === "reports") {
-        return <CitizenReportsPage key={selectedCity} token={token} cities={cities}
+      if (page === "reports" || page === "reports/status") {
+        return <CitizenReportsPage key={page + selectedCity} statusPage={page === "reports/status"} navigate={navigate} token={token} cities={cities}
           selectedCity={selectedCity} onSignOut={onSignOut} />;
       }
       return <CitizenFeedbackPage token={token} regions={regions} onSignOut={onSignOut} />;

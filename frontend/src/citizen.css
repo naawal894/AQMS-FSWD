@@ -614,3 +614,5 @@
   .portal-header .citizen-session button { padding-inline: 10px; }
   .citizen-map-canvas.pakistan-map { height: clamp(345px, 51svh, 490px); }
 }
+
+.civic-table button, .civic-status { white-space: nowrap; }

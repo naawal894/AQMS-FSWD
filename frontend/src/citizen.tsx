@@ -19,10 +19,10 @@ const CitizenMap = lazy(() => import("./citizen-map"));
 
 const pages = {
   "/monitor": "Air quality", "/catalogue": "All cities", "/map": "Map", "/compare": "Compare", "/favorites": "Favorites",
-  "/alerts": "Alerts", "/reports": "My reports", "/feedback": "Feedback", "/profile": "Profile",
+  "/alerts": "Alerts", "/reports": "Report incident", "/reports/status": "Report status", "/feedback": "Feedback", "/profile": "Profile",
 };
 export type CitizenPath = keyof typeof pages;
-export type WorkflowPage = "alerts" | "reports" | "feedback" | "profile";
+export type WorkflowPage = "alerts" | "reports" | "reports/status" | "feedback" | "profile";
 export type CitizenNavigate = (path: CitizenPath, city?: number) => void;
 
 function validPath(path: string): path is CitizenPath {
@@ -638,8 +638,8 @@ export function CitizenDashboard({token, profile, onSignOut, renderPage}: {
   }
 
   const monitoring = location.allowed && (location.path === "/monitor" || location.path === "/map" || location.path === "/compare" || location.path === "/catalogue");
-  const workflow = location.allowed && (location.path === "/alerts" || location.path === "/reports" || location.path === "/feedback" || location.path === "/profile");
-  const workflowNeedsCities = location.path === "/reports" || location.path === "/alerts";
+  const workflow = location.allowed && (location.path === "/alerts" || location.path === "/reports" || location.path === "/reports/status" || location.path === "/feedback" || location.path === "/profile");
+  const workflowNeedsCities = location.path === "/reports" || location.path === "/reports/status" || location.path === "/alerts";
   const primaryPages: readonly CitizenPath[] = ["/monitor", "/catalogue", "/map", "/compare", "/favorites"];
   const renderNavigation = (paths: readonly CitizenPath[]) => paths.map(path =>
     <li key={path}><a href={path} aria-current={location.allowed && location.path === path ? "page" : undefined}

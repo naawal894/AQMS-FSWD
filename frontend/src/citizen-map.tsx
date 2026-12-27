@@ -12,12 +12,12 @@ import {
 import type { AdminUnitProperties } from "./pakistan-boundary";
 import "leaflet/dist/leaflet.css";
 
-export const DEFAULT_TERRAIN_TILE_URL =
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Shaded_Relief/MapServer/tile/{z}/{y}/{x}";
-export const DEFAULT_TERRAIN_ATTRIBUTION =
-  'Tiles &copy; <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri</a> &mdash; Source: Esri';
-export const DEFAULT_TERRAIN_MAX_NATIVE_ZOOM = 13;
-export const DEFAULT_TERRAIN_MAX_ZOOM = 17;
+export const DEFAULT_STREET_TILE_URL =
+  "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+export const DEFAULT_STREET_ATTRIBUTION =
+  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+export const DEFAULT_STREET_MAX_NATIVE_ZOOM = 17;
+export const DEFAULT_STREET_MAX_ZOOM = 17;
 
 export type TileConfig = {
   tileUrl: string | undefined;
@@ -43,19 +43,19 @@ export function resolveTileConfig(
     return {tileUrl: undefined, attribution: undefined, maxNativeZoom: 17, maxZoom: 17, mode: "unattributed"};
   }
   return {
-    tileUrl: DEFAULT_TERRAIN_TILE_URL,
-    attribution: DEFAULT_TERRAIN_ATTRIBUTION,
-    maxNativeZoom: DEFAULT_TERRAIN_MAX_NATIVE_ZOOM,
-    maxZoom: DEFAULT_TERRAIN_MAX_ZOOM,
+    tileUrl: DEFAULT_STREET_TILE_URL,
+    attribution: DEFAULT_STREET_ATTRIBUTION,
+    maxNativeZoom: DEFAULT_STREET_MAX_NATIVE_ZOOM,
+    maxZoom: DEFAULT_STREET_MAX_ZOOM,
     mode: "default",
   };
 }
 
-export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick}: {
+export function CoordinatePickerMap({latitude, longitude, center, cityName, onPick}: {
   latitude: number | null;
   longitude: number | null;
   center?: [number, number];
-  bounds: [number, number][];
+  cityName?: string;
   onPick: (lat: number, lng: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -64,11 +64,11 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
   const pickRef = useRef(onPick);
   const [tileError, setTileError] = useState(false);
   const {tileUrl, attribution, maxNativeZoom, maxZoom, mode} = resolveTileConfig();
-  const hasGeography = Boolean(center || bounds.length > 0);
+  const hasGeography = Boolean(center);
   useEffect(() => { pickRef.current = onPick; }, [onPick]);
 
   useEffect(() => {
-    if (!container.current || !hasGeography) return;
+    if (!container.current || !center) return;
     setTileError(false);
     const map = L.map(container.current, {scrollWheelZoom: false});
     L.geoJSON(pakistanAdminBoundaries, {
@@ -89,13 +89,7 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
       interactive: false,
       style: {color: "#8c4a27", weight: 1.4, dashArray: "5 4", opacity: 0.75},
     }).addTo(map);
-    if (center) {
-      map.setView(center, 11);
-    } else if (bounds.length === 1) {
-      map.setView(bounds[0], 10);
-    } else {
-      map.fitBounds(bounds, {padding: [24, 24], maxZoom: 9});
-    }
+    map.setView(center, 13);
     if (tileUrl && attribution) {
       L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
         .on("tileerror", () => setTileError(true))
@@ -120,13 +114,19 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
 
   useEffect(() => {
     if (!mapRef.current || !center) return;
-    mapRef.current.setView(center, 11);
-  }, [center?.[0], center?.[1]]);
+    const map = mapRef.current;
+    map.setView(center, 13, {animate: false});
+    const label = document.createElement("span");
+    label.textContent = cityName ?? "City centre";
+    const cityMarker = L.circleMarker(center, {radius: 4, interactive: false})
+      .bindTooltip(label, {permanent: true, direction: "top"}).addTo(map);
+    return () => { cityMarker.remove(); };
+  }, [center?.[0], center?.[1], cityName, hasGeography]);
 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    if (latitude === null || longitude === null || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    if (latitude === null || longitude === null || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
       if (markerRef.current) {
         markerRef.current.remove();
         markerRef.current = null;
@@ -141,21 +141,22 @@ export function CoordinatePickerMap({latitude, longitude, center, bounds, onPick
     } else {
       markerRef.current.setLatLng(point);
     }
-  }, [latitude, longitude]);
+    if (!map.getBounds().contains(point)) map.panTo(point, {animate: false});
+  }, [latitude, longitude, hasGeography]);
 
   if (!hasGeography) {
-    return <p className="citizen-note">Map geography is unavailable. Enter latitude and longitude directly below.</p>;
+    return <p className="citizen-note">Select a mapped city to place an incident pin, or enter exact coordinates below.</p>;
   }
   const fallbackNotice = tileError
-    ? "Terrain tiles couldn’t load. Boundary view and numeric coordinate inputs remain active."
+    ? "Street map tiles couldn’t load. Boundary view and numeric coordinate inputs remain active."
     : mode === "unattributed"
       ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Boundary view and numeric coordinate inputs remain active."
       : !tileUrl
-        ? "Terrain tiles are turned off. Boundary view and numeric coordinate inputs remain active."
+        ? "Street map tiles are turned off. Boundary view and numeric coordinate inputs remain active."
         : null;
 
   return <>
-    <p className="citizen-note">Click the map to place an incident pin, or enter exact coordinates below.</p>
+    <p className="citizen-note">Select the incident location near {cityName} or enter its exact coordinates below.</p>
     {fallbackNotice && <p className="citizen-note" role="status">{fallbackNotice}</p>}
     <div className="citizen-map-canvas" data-offline={!tileUrl || tileError} ref={container} aria-label="Incident coordinate picker map" />
   </>;
@@ -224,6 +225,7 @@ export default function CitizenMap({
   resetSignal = 0,
   expanded = false,
   suppressPopup = false,
+  fitCities = false,
 }: {
   cities: Snapshot[];
   selected?: number;
@@ -233,6 +235,7 @@ export default function CitizenMap({
   resetSignal?: number;
   expanded?: boolean;
   suppressPopup?: boolean;
+  fitCities?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -334,7 +337,7 @@ export default function CitizenMap({
         className: "aqi-marker",
         html: `<span class="city-count${isSelected ? " contains-selection" : ""}">${group.ids.length}</span>`,
         iconSize: [44, 44],
-      }) : buildMarkerIcon(item, isSelected, isSelected);
+      }) : buildMarkerIcon(item, isSelected, isSelected || zoom >= 8 || fitCities);
       const marker = L.marker(center, {icon, keyboard: true, title, zIndexOffset: isSelected ? 1000 : 300});
       const tip = document.createElement("span");
       tip.textContent = multiple ? title : markerTooltipText(item);
@@ -366,7 +369,16 @@ export default function CitizenMap({
         }
       });
     }
-  }, [cities, selected, zoom, suppressPopup, mapVersion]);
+  }, [cities, selected, zoom, suppressPopup, fitCities, mapVersion]);
+
+  const scopeKey = fitCities ? cities.map(({city}) => [city.id, city.latitude, city.longitude].join(",")).join(";") : "";
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !fitCities || selected !== undefined || focusProvince) return;
+    const points = citiesRef.current.flatMap(({city}) =>
+      city.latitude === null || city.longitude === null ? [] : [L.latLng(city.latitude, city.longitude)]);
+    if (points.length) map.fitBounds(L.latLngBounds(points), {padding: [36, 36], maxZoom: 11, animate: false});
+  }, [scopeKey, fitCities, selected, focusProvince, resetSignal, mapVersion]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -410,7 +422,7 @@ export default function CitizenMap({
   useEffect(() => {
     const map = mapRef.current;
     const boundary = boundaryRef.current;
-    if (!map || !boundary || resetSignal <= 0) return;
+    if (!map || !boundary || fitCities || resetSignal <= 0) return;
     lastFlownIdRef.current = undefined;
     map.stop();
     if (prefersReducedMotion()) {
@@ -418,7 +430,7 @@ export default function CitizenMap({
     } else {
       map.flyToBounds(boundary.getBounds(), {padding: [18, 20], duration: 0.8});
     }
-  }, [resetSignal, mapVersion]);
+  }, [resetSignal, fitCities, mapVersion]);
 
   useEffect(() => {
     if (!mapRef.current) return;
@@ -430,7 +442,7 @@ export default function CitizenMap({
   // Leaflet owns extra classes on this element. Toggle visual states via data attributes.
   const mapClass = overview ? "citizen-map-canvas coverage-map" : "citizen-map-canvas pakistan-map";
   const notice = tileError
-    ? "Terrain tiles couldn’t load. Pakistan boundaries and city markers remain active."
+    ? "Street map tiles couldn’t load. Pakistan boundaries and city markers remain active."
     : mode === "unattributed"
       ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Using local boundary view."
       : null;
