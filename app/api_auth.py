@@ -189,14 +189,25 @@ def register(data: Registration, db: Database, tasks: BackgroundTasks):
         db.rollback()
         raise HTTPException(409, "Email is already registered") from None
     if code is not None:
-        tasks.add_task(
-            deliver,
-            user.email,
-            "Verify your AQMS email",
-            f"Enter this code in AQMS within 30 minutes:\n\n{code}\n",
-        )
+        tasks.add_task(_deliver_registration_code, user.id, user.email, code)
     db.refresh(user)
     return user
+
+
+def _deliver_registration_code(user_id: int, email: str, code: str) -> None:
+    result = deliver(
+        email,
+        "Verify your AQMS email",
+        f"Enter this code in AQMS within 30 minutes:\n\n{code}\n",
+    )
+    if result != "failed":
+        return
+    digest = code_digest("verify", email, code)
+    with SessionLocal() as db:
+        db.execute(update(User).where(
+            User.id == user_id, User.email_challenge_hash == digest,
+        ).values(email_challenge_hash=None, email_challenge_at=None, email_attempts=0))
+        db.commit()
 
 
 @router.post("/login", response_model=SessionToken)
