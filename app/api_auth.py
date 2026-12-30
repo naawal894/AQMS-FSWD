@@ -1,42 +1,30 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from os import environ
 from secrets import randbelow
 import hmac
 from typing import Annotated
 
 import jwt
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from pwdlib import PasswordHash
+from fastapi.security import OAuth2PasswordRequestForm
 from pwdlib.exceptions import UnknownHashError
-from pwdlib.hashers.argon2 import Argon2Hasher
-from pwdlib.hashers.bcrypt import BcryptHasher
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.operations import account_delay
-from app.database import SessionLocal, get_db
-from app.input_validation import Address, Code, Name, NewPassword
+from app.database import SessionLocal
 from app.mail import deliver, is_configured
 from app.models import User
 
+from app.auth_models import (
+    Credentials, EmailChallenge, PasswordResetConfirmation, PasswordResetRequest,
+    Profile, ProfileUpdate, Registration, SessionToken,
+)
+from app.auth_session import CurrentUser, Database, audience, dummy_hash, issuer, passwords, require_role, signing_key, unauthorized
+
 router = APIRouter(prefix="/auth", tags=["Authentication"])
-Database = Annotated[Session, Depends(get_db)]
-passwords = PasswordHash((Argon2Hasher(), BcryptHasher()))
-dummy_hash = passwords.hash("AQMS invalid account timing check")
-bearer = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
-issuer = "aqms"
-audience = "aqms-api"
-
-
-def signing_key() -> str:
-    key = environ.get("AQMS_JWT_SECRET", "")
-    if len(key.encode()) < 32:
-        raise RuntimeError("AQMS_JWT_SECRET must contain at least 32 bytes")
-    return key
 
 
 def new_code() -> str:
@@ -59,75 +47,6 @@ def check_code(db, scope, digest_column, attempts, digest, message):
     if claimed is None or not hmac.compare_digest(claimed, digest):
         db.commit()
         raise HTTPException(422, message)
-
-
-class Registration(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    name: Name
-    email: Address
-    password: NewPassword
-
-
-class Credentials(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    email: Address
-    password: str = Field(min_length=1, max_length=128)
-
-
-class SessionToken(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-
-
-class Profile(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    id: int
-    name: str
-    email: str
-    role: str
-    province_id: int | None
-    region_id: int | None
-    email_verified_at: datetime | None
-
-
-class ProfileUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: Name
-
-
-def unauthorized() -> HTTPException:
-    return HTTPException(
-        status_code=401,
-        detail="Invalid credentials or expired session",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
-
-
-def current_user(token: Annotated[str, Depends(bearer)], db: Database) -> User:
-    try:
-        payload = jwt.decode(
-            token,
-            signing_key(),
-            algorithms=["HS256"],
-            issuer=issuer,
-            audience=audience,
-            options={"require": ["exp", "iat", "sub"]},
-        )
-        user_id = int(payload["sub"])
-    except (jwt.InvalidTokenError, ValueError, TypeError):
-        raise unauthorized() from None
-    user = db.get(User, user_id)
-    if user is None or not user.is_active or payload.get("av", 0) != user.auth_version:
-        raise unauthorized()
-    return user
-
-
-CurrentUser = Annotated[User, Depends(current_user)]
-
-
-def require_role(user: User, *roles: str) -> None:
-    if user.role not in roles:
-        raise HTTPException(403, "This role cannot perform that action")
 
 
 def account_budget(action: str, email: str):
@@ -235,21 +154,6 @@ def update_profile(data: ProfileUpdate, user: CurrentUser, db: Database):
     db.commit()
     db.refresh(user)
     return user
-
-
-class EmailChallenge(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    code: Code
-
-
-class PasswordResetRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    email: Address
-
-
-class PasswordResetConfirmation(PasswordResetRequest):
-    code: Code
-    password: NewPassword
 
 
 def send_password_reset(email: str) -> None:
