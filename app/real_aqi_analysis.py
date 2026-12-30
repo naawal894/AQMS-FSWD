@@ -1,7 +1,6 @@
 import csv
 import io
 import math
-
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -11,10 +10,18 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error
 
 from app.forecasting import make_features
 
+# Public historical Lahore AQI dataset
+SOURCE = (
+    "https://raw.githubusercontent.com/"
+    "ManoFayyaz/Lahore_Aqi_Repo/"
+    "a7610cb7287f4712abff8f4e69065ac47ade6916/"
+    "lahore_aqi_data.csv"
+)
+
+# The source timestamps have no timezone. Assume Pakistan local time.
 PKT = ZoneInfo("Asia/Karachi")
 
 
-# STEP 1: Read and clean real historical data
 def load_data(csv_text):
 
     reader = csv.DictReader(io.StringIO(csv_text))
