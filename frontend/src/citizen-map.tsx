@@ -1,219 +1,23 @@
+import L from "leaflet";
 import { groupCityPoints } from "./analytics/map-groups";
 import { useEffect, useRef, useState } from "react";
-import L from "leaflet";
 import type { Snapshot } from "./api";
-import { timestamp } from "./api";
-import { aqiBand, displayedReading, freshnessLabel, sourceLabel } from "./citizen-data";
-import {
-  PAKISTAN_BOUNDARY_ATTRIBUTION,
-  pakistanAdminBoundaries,
-  pakistanDisputedLines,
-} from "./pakistan-boundary";
-import type { AdminUnitProperties } from "./pakistan-boundary";
+import { pakistanAdminBoundaries } from "./pakistan-boundary";
+import { createCityMapBoundaries } from "./city-map-boundary";
+import { resolveTileConfig } from "./map-tiles";
+import { markerAccessibleTitle, buildMarkerIcon, markerTooltipText } from "./city-map-markers";
 import "leaflet/dist/leaflet.css";
 
-export const DEFAULT_STREET_TILE_URL =
-  "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
-export const DEFAULT_STREET_ATTRIBUTION =
-  '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
-export const DEFAULT_STREET_MAX_NATIVE_ZOOM = 17;
-export const DEFAULT_STREET_MAX_ZOOM = 17;
-
-export type TileConfig = {
-  tileUrl: string | undefined;
-  attribution: string | undefined;
-  maxNativeZoom: number;
-  maxZoom: number;
-  mode: "default" | "custom" | "unattributed" | "offline";
-};
-
-export function resolveTileConfig(
-  rawUrl: string | undefined = import.meta.env.VITE_TILE_URL as string | undefined,
-  rawAttribution: string | undefined = import.meta.env.VITE_TILE_ATTRIBUTION as string | undefined,
-): TileConfig {
-  const tileUrl = rawUrl?.trim() || undefined;
-  const attribution = rawAttribution?.trim() || undefined;
-  if (tileUrl && /^(off|none)$/i.test(tileUrl)) {
-    return {tileUrl: undefined, attribution: undefined, maxNativeZoom: 17, maxZoom: 17, mode: "offline"};
-  }
-  if (tileUrl && attribution) {
-    return {tileUrl, attribution, maxNativeZoom: 18, maxZoom: 18, mode: "custom"};
-  }
-  if (tileUrl && !attribution) {
-    return {tileUrl: undefined, attribution: undefined, maxNativeZoom: 17, maxZoom: 17, mode: "unattributed"};
-  }
-  return {
-    tileUrl: DEFAULT_STREET_TILE_URL,
-    attribution: DEFAULT_STREET_ATTRIBUTION,
-    maxNativeZoom: DEFAULT_STREET_MAX_NATIVE_ZOOM,
-    maxZoom: DEFAULT_STREET_MAX_ZOOM,
-    mode: "default",
-  };
-}
-
-export function CoordinatePickerMap({latitude, longitude, center, cityName, onPick}: {
-  latitude: number | null;
-  longitude: number | null;
-  center?: [number, number];
-  cityName?: string;
-  onPick: (lat: number, lng: number) => void;
-}) {
-  const container = useRef<HTMLDivElement>(null);
-  const markerRef = useRef<L.CircleMarker | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const pickRef = useRef(onPick);
-  const [tileError, setTileError] = useState(false);
-  const {tileUrl, attribution, maxNativeZoom, maxZoom, mode} = resolveTileConfig();
-  const hasGeography = Boolean(center);
-  useEffect(() => { pickRef.current = onPick; }, [onPick]);
-
-  useEffect(() => {
-    if (!container.current || !center) return;
-    setTileError(false);
-    const map = L.map(container.current, {scrollWheelZoom: false});
-    L.geoJSON(pakistanAdminBoundaries, {
-      interactive: false,
-      attribution: PAKISTAN_BOUNDARY_ATTRIBUTION,
-      style: feature => {
-        const administered = (feature?.properties as AdminUnitProperties | undefined)?.status === "administered";
-        return {
-          color: "#0f4c3f",
-          weight: administered ? 1.2 : 1.1,
-          dashArray: administered ? "4 3" : undefined,
-          fillColor: administered ? "#2b7a68" : "#1f6d5c",
-          fillOpacity: tileUrl ? 0.08 : 0.2,
-        };
-      },
-    }).addTo(map);
-    L.geoJSON(pakistanDisputedLines, {
-      interactive: false,
-      style: {color: "#8c4a27", weight: 1.4, dashArray: "5 4", opacity: 0.75},
-    }).addTo(map);
-    map.setView(center, 13);
-    if (tileUrl && attribution) {
-      L.tileLayer(tileUrl, {attribution, maxNativeZoom, maxZoom, crossOrigin: true})
-        .on("tileerror", () => setTileError(true))
-        .on("tileload", () => setTileError(false))
-        .addTo(map);
-    }
-    map.on("click", (event: L.LeafletMouseEvent) => {
-      const lat = Number(event.latlng.lat.toFixed(5));
-      const lng = Number(event.latlng.lng.toFixed(5));
-      pickRef.current(lat, lng);
-    });
-    mapRef.current = map;
-    const resize = new ResizeObserver(() => map.invalidateSize());
-    resize.observe(container.current);
-    return () => {
-      resize.disconnect();
-      markerRef.current = null;
-      mapRef.current = null;
-      map.remove();
-    };
-  }, [tileUrl, attribution, maxNativeZoom, maxZoom, hasGeography]);
-
-  useEffect(() => {
-    if (!mapRef.current || !center) return;
-    const map = mapRef.current;
-    map.setView(center, 13, {animate: false});
-    const label = document.createElement("span");
-    label.textContent = cityName ?? "City centre";
-    const cityMarker = L.circleMarker(center, {radius: 4, interactive: false})
-      .bindTooltip(label, {permanent: true, direction: "top"}).addTo(map);
-    return () => { cityMarker.remove(); };
-  }, [center?.[0], center?.[1], cityName, hasGeography]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (latitude === null || longitude === null || !Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-      if (markerRef.current) {
-        markerRef.current.remove();
-        markerRef.current = null;
-      }
-      return;
-    }
-    const point: L.LatLngTuple = [latitude, longitude];
-    if (!markerRef.current) {
-      markerRef.current = L.circleMarker(point, {
-        radius: 8, weight: 2, color: "#203b5d", fillColor: "#203b5d", fillOpacity: 0.65,
-      }).addTo(map);
-    } else {
-      markerRef.current.setLatLng(point);
-    }
-    if (!map.getBounds().contains(point)) map.panTo(point, {animate: false});
-  }, [latitude, longitude, hasGeography]);
-
-  if (!hasGeography) {
-    return <p className="citizen-note">Select a mapped city to place an incident pin, or enter exact coordinates below.</p>;
-  }
-  const fallbackNotice = tileError
-    ? "Street map tiles couldn’t load. Boundary view and numeric coordinate inputs remain active."
-    : mode === "unattributed"
-      ? "Custom map tiles need VITE_TILE_ATTRIBUTION. Boundary view and numeric coordinate inputs remain active."
-      : !tileUrl
-        ? "Street map tiles are turned off. Boundary view and numeric coordinate inputs remain active."
-        : null;
-
-  return <>
-    <p className="citizen-note">Select the incident location near {cityName} or enter its exact coordinates below.</p>
-    {fallbackNotice && <p className="citizen-note" role="status">{fallbackNotice}</p>}
-    <div className="citizen-map-canvas" data-offline={!tileUrl || tileError} ref={container} aria-label="Incident coordinate picker map" />
-  </>;
-}
+export { DEFAULT_STREET_TILE_URL, DEFAULT_STREET_ATTRIBUTION, DEFAULT_STREET_MAX_NATIVE_ZOOM, DEFAULT_STREET_MAX_ZOOM, resolveTileConfig } from "./map-tiles";
+export type { TileConfig } from "./map-tiles";
+export { CoordinatePickerMap } from "./coordinate-picker-map";
 
 function normalizeAdminKey(value: string) {
   return value.trim().toLowerCase().replaceAll("&", "and").replace(/\s+/g, " ");
 }
 
-function escapeHtml(text: string) {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
 function prefersReducedMotion() {
   return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-}
-
-function markerTooltipText(item: Snapshot) {
-  const observation = displayedReading(item);
-  return observation
-    ? `${item.city.name} · AQI ${Math.round(observation.aqi)} · ${freshnessLabel(item)} · ${sourceLabel(observation.source)} · ${timestamp(observation.recorded_at)}`
-    : `${item.city.name} · No reading available`;
-}
-
-function markerAccessibleTitle(item: Snapshot) {
-  const observation = displayedReading(item);
-  return observation
-    ? `${item.city.name}, AQI ${Math.round(observation.aqi)}, ${freshnessLabel(item)}`
-    : `${item.city.name}, No reading available`;
-}
-
-function buildMarkerIcon(item: Snapshot, isSelected: boolean, showLabel: boolean) {
-  const observation = displayedReading(item);
-  const band = observation ? aqiBand(observation.aqi) : undefined;
-  const isEstimate = item.display_kind === "estimate" || item.freshness === "cached";
-  const classes = ["aqi-pin"];
-  if (isSelected) classes.push("aqi-pin--selected");
-  if (isEstimate && observation) classes.push("aqi-pin--estimate");
-  if (!observation) classes.push("aqi-pin--unavailable");
-  if (showLabel) classes.push("aqi-pin--labeled");
-  const bg = observation ? band?.color ?? "#53677a" : "";
-  const style = observation ? ` style="background:${bg}"` : "";
-  const value = observation ? String(Math.round(observation.aqi)) : "—";
-  const label = showLabel ? `<span class="aqi-pin-name">${escapeHtml(item.city.name)}</span>` : "";
-  const html = `<span class="${classes.join(" ")}"${style}>${value}</span>${label}`;
-  const iconSize: [number, number] = isSelected ? [46, 28] : [40, 24];
-  return L.divIcon({
-    className: "aqi-marker",
-    html,
-    iconSize,
-    iconAnchor: [iconSize[0] / 2, iconSize[1] / 2],
-  });
 }
 
 export default function CitizenMap({
@@ -277,20 +81,7 @@ export default function CitizenMap({
         .on("tileload", () => setTileError(false))
         .addTo(map);
     }
-    const boundary = L.geoJSON(pakistanAdminBoundaries, {
-      interactive: false,
-      attribution: PAKISTAN_BOUNDARY_ATTRIBUTION,
-      style: feature => {
-        const administered = (feature?.properties as AdminUnitProperties | undefined)?.status === "administered";
-        return administered
-          ? {color: "#0f4c3f", weight: 1.3, dashArray: "4 3", fillColor: "#2b7a68", fillOpacity: tileUrl ? 0.12 : 0.25}
-          : {color: "#0f4c3f", weight: 1.25, fillColor: "#1f6d5c", fillOpacity: tileUrl ? 0.1 : 0.22};
-      },
-    });
-    const disputed = L.geoJSON(pakistanDisputedLines, {
-      interactive: false,
-      style: {color: "#8c4a27", weight: 1.9, dashArray: "6 4", opacity: 0.9},
-    });
+    const {boundary, disputed} = createCityMapBoundaries(Boolean(tileUrl));
     map.fitBounds(boundary.getBounds(), {padding: [18, 20], animate: false});
     boundary.addTo(map);
     disputed.addTo(map);
