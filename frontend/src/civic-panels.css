@@ -1,0 +1,71 @@
+.monitor-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.monitor-controls .city-picker { width: clamp(180px, 23vw, 270px); }
+.monitor-controls > a { display: inline-flex; align-items: center; min-height: var(--control-target); font-weight: 650; }
+.monitor-city-detail { display: grid; min-width: 0; gap: var(--layout-gap); }
+.coverage-cards {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.coverage-cards > li { min-width: 0; }
+.citizen-shell button.coverage-city {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  justify-content: stretch;
+  align-content: start;
+  gap: 2px;
+  text-align: left;
+  padding: 11px 13px;
+  border: 1px solid var(--color-rule);
+  border-top: 3px solid var(--aqi-accent);
+  border-radius: 13px;
+  color: var(--color-ink);
+  background: var(--color-surface);
+  box-shadow: 0 4px 10px #1738400a;
+  transition: background-color 150ms, box-shadow 150ms;
+}
+.citizen-shell button.coverage-city:hover, .citizen-shell button.coverage-city[aria-pressed=true] {
+  background: #f0faf6;
+  color: var(--color-ink);
+  box-shadow: 0 0 0 2px #177c68;
+}
+.coverage-city-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 8px; }
+.coverage-city-top > strong { font-size: .97rem; font-weight: 800; overflow-wrap: anywhere; }
+.coverage-city-state { color: #38505c; background: #e9eff2; border-radius: 20px; padding: 2px 7px; font-size: .65rem; font-weight: 800; max-width: 100%; }
+.coverage-city-state[data-state="recent"] { color: #155447; background: #dcf2e8; }
+.coverage-city-state[data-state="estimate"] { color: #5b3160; background: #f3e5f3; }
+.coverage-city-reading { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; color: var(--aqi-accent); }
+.coverage-city-reading strong { font-size: 2rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+.coverage-city-reading span { font-size: .67rem; color: var(--color-muted); }
+.coverage-city-band { font-size: .75rem; font-weight: 750; color: var(--aqi-accent); }
+.coverage-city-meta { display: grid; gap: 1px; padding-top: 4px; font-size: .67rem; color: var(--color-muted); }
+.coverage-attribution { font-size: .75rem; color: var(--color-muted); }
+.citizen-section-heading .citizen-range { max-width: 100%; }
+.civic-table th { background: var(--color-paper); color: var(--color-muted); font-family: var(--font-metadata); font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.civic-table tbody tr.is-selected { background: var(--color-sage); }
+.staff-note-box {
+  white-space: pre-wrap;
+  padding: 12px;
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+}
+.staff-remark-box {
+  white-space: pre-wrap;
+  padding: 12px;
+  background: var(--color-sage);
+  border: 1px solid var(--color-rule);
+  border-radius: 10px;
+}
+.staff-divider-form {
+  margin-top: 16px;
+  border-top: 1px solid var(--color-rule);
+  padding-top: 14px;
+}
+.civic-status { padding: 4px 8px; border-radius: 20px; background: #edf5f4; }
+.civic-status .civic-dot { flex: 0 0 7px; }
+.civic-metric-value { color: var(--color-ink); }
